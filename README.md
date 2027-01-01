@@ -10,7 +10,9 @@
   <img width="30%" src="docs/beta-diff.png" alt="分段查看文件差异">
 </p>
 
-图片来自使用示例数据的界面测试。项目独立维护，与 OpenAI、Tailscale 无隶属关系。使用 Codex 所需的账号、服务和费用由使用者自行安排。
+[查看手机操作演示（约 19 秒）](docs/CodexLink-demo.mp4) · [配对、通知和文件常见问题](docs/FAQ.md)
+
+图片和视频来自使用示例数据的界面测试。项目独立维护，与 OpenAI、Tailscale 无隶属关系。使用 Codex 所需的账号、服务和费用由使用者自行安排。
 
 ## 第一次连接
 
