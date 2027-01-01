@@ -38,3 +38,5 @@ python -X utf8 -B acceptance/run.py prompts beta wheel reading 099 098 mobile 09
 在独立发布目录放入 CodexLink.apk 和 CodexLink-Setup.exe。运行 `python release_manifest.py <目录> --key <外部私钥文件> --notes <说明>` 生成 release.json。更新清单使用 RSA SHA-256 签名，公钥是 Base64 编码的 DER SubjectPublicKeyInfo。发布时保留文件名，附带许可、第三方声明和校验文件，标签为 v 加版本号，测试版设置为预发布。流水线只验证构建，不持有发布密钥。
 
 发布后同步维护 main 分支下的 `updates/channels.json`。列表使用 GitHub Releases 的 tag_name、draft、prerelease 字段。只列已发布的版本，保留最新正式版和最新测试版。列表仅用于发现版本，客户端仍会从相应发布页下载并校验签名清单。
+
+Windows 正式打包顺序为先构建伴侣，再使用自己的证书签署 CodexLink.exe，运行 installer/build.py 嵌入已签名的伴侣，最后签署安装器并重新生成 release.json 和 SHA256SUMS.txt。自建发行版请同步更改 CodexLink.spec 和 installer/Setup.cs 中的发布者信息。普通构建和自动化测试无需发布者证书。

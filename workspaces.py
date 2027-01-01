@@ -88,7 +88,7 @@ class WorkspaceRemote(Extras,ThreadOps,Controls,Remote):
         super().disconnect_desktop(up)
 
     def status(self,wake=''):
-        self.emit('status',wake=wake,extras=True,companion="1.0.0-beta.3",wakeSync=True,leaseMs=15000,version=9,manageThreads=True,livePolicy=True,replyAlerts=True,approvalAlerts=True,instantAccess=True,persistentAccess=True,documentLinks=True,documentParts=True,steerFiles=True,taskSync=True,projectFiles=True,mobileAccess=self.mobile_enabled(),desktopOpen=bool(self.desktop_open),browse=True,rename=True,ack=True,inbox=True,cacheScope=self.cache_scope,computer=socket.gethostname(),ready=self.up is not None,
+        self.emit('status',wake=wake,extras=True,companion="1.0.0-beta.4",wakeSync=True,leaseMs=15000,version=9,manageThreads=True,livePolicy=True,replyAlerts=True,approvalAlerts=True,instantAccess=True,persistentAccess=True,documentLinks=True,documentParts=True,steerFiles=True,taskSync=True,projectFiles=True,mobileAccess=self.mobile_enabled(),desktopOpen=bool(self.desktop_open),browse=True,rename=True,ack=True,inbox=True,cacheScope=self.cache_scope,computer=socket.gethostname(),ready=self.up is not None,
                   label='已共享 · 服务 '+str(self.pid) if self.up else '已配对 · 等待电脑共享启动')
 
     async def pages_of(self,method):

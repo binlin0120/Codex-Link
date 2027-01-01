@@ -15,7 +15,7 @@ class Cases(unittest.TestCase):
  def test_signed(self):
   b=lambda s:base64.b64encode(s).decode()
   priv=rsa.generate_private_key(public_exponent=65537,key_size=2048)
-  cfg=dict(repo='sample/local',protocol=9,version='1.0.0-beta.3',key=b(priv.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)))
+  cfg=dict(repo='sample/local',protocol=9,version='1.0.0-beta.4',key=b(priv.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)))
   payload=b'local sample'
   m=dict(version='1.0.0',repo=cfg['repo'],notes='升级测试',minProtocol=9,windows=dict(size=len(payload),sha256=b(hashlib.sha256(payload).digest())))
   def envelope():
@@ -101,7 +101,7 @@ class Cases(unittest.TestCase):
      if width==390:p.screenshot(path='acceptance/beta-'+name+'.png')
     def rx(op,**data):p.evaluate('s=>handle(s)',dict(op=op,**data))
     def load():
-     rx('status',ready=True,version=9,computer='本地测试电脑',label='共享中',extras=True,companion='1.0.0-beta.3',cacheScope='a',documentLinks=True,documentParts=True)
+     rx('status',ready=True,version=9,computer='本地测试电脑',label='共享中',extras=True,companion='1.0.0-beta.4',cacheScope='a',documentLinks=True,documentParts=True)
      rx('catalog',projects=[dict(id='p',name='示例项目',paths=['D:/Demo'])],models=[],roots=[])
      rx('threads',scope='',rows=[dict(id='t',title='整理项目文档',project='p',active=False)],more=False)
     hit('guideStart');shot('first');hit('close');load();hit('dash');hit('settings')

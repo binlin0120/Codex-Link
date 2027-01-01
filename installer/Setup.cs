@@ -6,10 +6,15 @@ using System.Security.Cryptography;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
+[assembly: AssemblyCompany("林琛")]
+[assembly: AssemblyProduct("Codex Link")]
+[assembly: AssemblyTitle("Codex Link 安装器")]
+[assembly: AssemblyFileVersion("1.0.0.4")]
+[assembly: AssemblyInformationalVersion("1.0.0-beta.4")]
 class Setup {
  const string key=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexLink";
  const string run=@"Software\Microsoft\Windows\CurrentVersion\Run";
- const string version="1.0.0-beta.3";
+ const string version="1.0.0-beta.4";
  static string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","CodexLink");
  static string exe=Path.Combine(root,"CodexLink.exe"),setup=Path.Combine(root,"CodexLink-Setup.exe");
  static string menu=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Codex Link.lnk");
@@ -46,7 +51,7 @@ class Setup {
    dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));dynamic shortcut=shell.CreateShortcut(menu);
    shortcut.TargetPath=app;shortcut.WorkingDirectory=dir;shortcut.Save();
    using(RegistryKey k=Registry.CurrentUser.CreateSubKey(key)){
-    k.SetValue("DisplayName","Codex Link");k.SetValue("DisplayVersion",version);k.SetValue("DisplayIcon",app);
+    k.SetValue("Publisher","林琛");k.SetValue("DisplayName","Codex Link");k.SetValue("DisplayVersion",version);k.SetValue("DisplayIcon",app);
     k.SetValue("UninstallString","\""+installer+"\" --uninstall");k.SetValue("InstallLocation",dir);
    }
    using(RegistryKey k=Registry.CurrentUser.OpenSubKey(run,true)){

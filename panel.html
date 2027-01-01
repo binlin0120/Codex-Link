@@ -60,7 +60,7 @@ function petal(action='sheet:network'){let points=Array.from({length:240},(_,i)=
 let online=false,night=false,last='',working=false;
 const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 function render(s){let key=JSON.stringify(s);if(last===key)return;last=key;online=s.online;night=s.settings[3];document.body.classList.toggle('dark',night);
- document.querySelector('#ui').innerHTML=`<div class="between winhead"><span class="row">${logo(25)}Codex Link <small>1.0.0-beta.3</small></span><span class="row">${B('inbox',I('folder',17)+' 接收文件','link')}${B('theme',I(night?'sun':'moon',19),'ico')}</span></div>
+ document.querySelector('#ui').innerHTML=`<div class="between winhead"><span class="row">${logo(25)}Codex Link <small>1.0.0-beta.4</small></span><span class="row">${B('inbox',I('folder',17)+' 接收文件','link')}${B('theme',I(night?'sun':'moon',19),'ico')}</span></div>
  <div class="winmain"><div class="between"><h2>共享工作台</h2><small>${esc(s.version)}</small></div>
  ${s.unknown||!s.phone?'<div class="guidebox">'+(s.unknown?'请安装并登录微软商店版 Codex，检查正常后重新打开伴侣。':'首次使用　① 共享启动 Codex　② 双端登录同一 Tailscale 账号　③ 核对手机编号后配对')+'</div>':''}
  <div class="dc hero"><h3>${I('activity',18)}连接状态 <span class="badge row ${online?'':'off'}">${dot()}${online?'已连接':esc(s.net)}</span></h3><h2>${esc(s.pc)}</h2><small>${esc(s.state)}</small>
