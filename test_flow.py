@@ -96,5 +96,5 @@ async def check(home):
 if __name__=='__main__':
  logging.basicConfig(level=logging.INFO)
  try:
-  with tempfile.TemporaryDirectory(prefix='link09-local-') as d:asyncio.run(check(Path(d)))
+  with tempfile.TemporaryDirectory(prefix='link09-local-') as d:asyncio.run(check(Path(d).resolve()))
  except Exception:logging.exception('fixture');raise

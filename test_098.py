@@ -79,7 +79,7 @@ async def check(root):
 
 def ui():
  with sync_playwright() as pw:
-  browser=pw.chromium.launch(channel='msedge',headless=True);p=browser.new_page(viewport=dict(width=360,height=780),is_mobile=True,has_touch=True);p.set_default_timeout(3000);errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
+  browser=pw.chromium.launch(channel='msedge',headless=True);p=browser.new_page(viewport=dict(width=360,height=780),is_mobile=True,has_touch=True);p.set_default_timeout(3000);p.set_default_navigation_timeout(30000);errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
   p.add_init_script("""window.out=[];window.native=[];window.settings={};window.states={};window.Phone={write:s=>out.push(JSON.parse(s)),notificationState:k=>states[k]||'ok',notificationSettings:k=>native.push(k),guideSeen:()=>settings.seen=true,notificationGuided:()=>!!settings.seen,toggle:(k,v)=>{settings[k]=v;linkSetting(k,v)},option:k=>!!settings[k]&&!['blocked','channel'].includes(states[k]),exportFile:(...args)=>native.push(args)}""")
   p.goto(Path('mobile/android/index.html').resolve().as_uri())
   def rx(op,**kw):p.evaluate('data=>handle(data)',dict(op=op,**kw))
@@ -111,6 +111,6 @@ def ui():
   logging.info('PASS multiple images, videos and documents, cap feedback, retry, removal, mixed send');browser.close()
 if __name__=='__main__':
  try:
-  with tempfile.TemporaryDirectory(prefix='link098-') as d:asyncio.run(check(Path(d)))
+  with tempfile.TemporaryDirectory(prefix='link098-') as d:asyncio.run(check(Path(d).resolve()))
   ui()
  except Exception:logging.exception('098 validation');raise

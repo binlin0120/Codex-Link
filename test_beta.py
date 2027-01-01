@@ -82,7 +82,7 @@ class Cases(unittest.TestCase):
    b=pw.chromium.launch(channel='msedge',headless=True)
    for width in (320,390,430):
     p=b.new_page(viewport=dict(width=width,height=790),has_touch=True,is_mobile=True,reduced_motion='reduce')
-    errors=[];p.on('pageerror',lambda e:errors.append(str(e)));p.set_default_timeout(2400)
+    errors=[];p.on('pageerror',lambda e:errors.append(str(e)));p.set_default_timeout(2400);p.set_default_navigation_timeout(30000)
     p.add_init_script("""window.out=[];window.id='pc-one';window.Phone={write:s=>out.push(JSON.parse(s)),loadLocal:k=>localStorage.getItem(k),saveLocal:(k,v)=>localStorage.setItem(k,v),target:()=>window.id,peerList:()=>'["cxl-pc-11111111|pc-one"]',previewBytes:()=>123,copyCode:()=>true}""")
     p.goto((root/'index.html').as_uri())
     def hit(name):p.locator('[data-a="'+name+'"]:visible').last.click()

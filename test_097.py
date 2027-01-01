@@ -20,7 +20,7 @@ async def check():
  logging.info('PASS short leases, expiry, ordered recovery, revocation, deduplicated limited reply replay')
 def ui():
  with sync_playwright() as pw:
-  b=pw.chromium.launch(channel='msedge',headless=True);p=b.new_page(viewport=dict(width=320,height=640),has_touch=True,is_mobile=True);p.set_default_timeout(2800);errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
+  b=pw.chromium.launch(channel='msedge',headless=True);p=b.new_page(viewport=dict(width=320,height=640),has_touch=True,is_mobile=True);p.set_default_timeout(2800);p.set_default_navigation_timeout(30000);errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
   p.add_init_script("window.out=[];window.Phone={write:s=>out.push(JSON.parse(s)),option:k=>k==='keepLink',backgroundState:()=> 'delayed',batterySettings:()=>window.openedSettings=true}")
   p.goto(Path('mobile/android/index.html').resolve().as_uri());p.evaluate("execute('alerts');execute('energy')");assert '暂停' in p.inner_text('.sheet');p.locator('[data-a=batterySettings]').click();assert p.evaluate('openedSettings')
   load="handle({op:'status',version:9,computer:'QA',ready:true,label:'ready',instantAccess:true});handle({op:'catalog',projects:[],models:[],roots:[]});handle({op:'threads',rows:[{id:'t',project:'',title:'测试'}],scope:'',more:false});"

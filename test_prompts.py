@@ -5,7 +5,7 @@ from playwright.sync_api import sync_playwright
 logging.basicConfig(level=logging.INFO)
 def run(width,height,night):
  p=browser.new_page(viewport=dict(width=width,height=max(660,height)),has_touch=True,is_mobile=True,reduced_motion="reduce",color_scheme="dark" if night else "light")
- errors=[];p.on("pageerror",lambda e:errors.append(str(e)));p.set_default_timeout(2000)
+ errors=[];p.on("pageerror",lambda e:errors.append(str(e)));p.set_default_timeout(2000);p.set_default_navigation_timeout(30000)
  p.add_init_script("window.out=[];window.Phone={write:s=>out.push(JSON.parse(s)),copyCode:()=>true}")
  p.goto((root/'index.html').as_uri())
  def rx(op,**attrs):

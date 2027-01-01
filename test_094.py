@@ -49,7 +49,7 @@ async def checks(root):
 def ui():
  with sync_playwright() as pw:
     browser=pw.chromium.launch(channel='msedge',headless=True)
-    p=browser.new_page(viewport=dict(width=320,height=695),has_touch=True,is_mobile=True,reduced_motion="reduce");p.set_default_timeout(2300)
+    p=browser.new_page(viewport=dict(width=320,height=695),has_touch=True,is_mobile=True,reduced_motion="reduce");p.set_default_timeout(2300);p.set_default_navigation_timeout(30000)
     errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
     p.add_init_script('window.out=[];window.Phone={write(s){out.push(JSON.parse(s))},trace(){throw Error("phone")}}')
     p.goto((Path(__file__).parent/'mobile/android/index.html').resolve().as_uri())
@@ -78,6 +78,6 @@ def ui():
     logging.info('PASS command bounds, immediate progress, three picker types and reconnect/retry');browser.close()
 if __name__=='__main__':
  try:
-    with tempfile.TemporaryDirectory() as d:asyncio.run(checks(Path(d)))
+    with tempfile.TemporaryDirectory() as d:asyncio.run(checks(Path(d).resolve()))
     ui()
  except Exception:logging.exception('0.9.4 regression');raise

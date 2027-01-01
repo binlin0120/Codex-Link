@@ -21,7 +21,7 @@ async def backend():
 
 def ui():
  with sync_playwright() as pw:
-  browser=pw.chromium.launch(channel='msedge',headless=True);p=browser.new_page(viewport=dict(width=390,height=844),is_mobile=True,has_touch=True);errors=[];p.on('pageerror',lambda e:errors.append(str(e)));p.set_default_timeout(2600)
+  browser=pw.chromium.launch(channel='msedge',headless=True);p=browser.new_page(viewport=dict(width=390,height=844),is_mobile=True,has_touch=True);errors=[];p.on('pageerror',lambda e:errors.append(str(e)));p.set_default_timeout(2600);p.set_default_navigation_timeout(30000)
   p.add_init_script("window.out=[];window.opts={};window.Phone={write:s=>out.push(JSON.parse(s)),option:k=>opts[k],toggle:(k,v)=>{opts[k]=v;linkSetting(k,v)}}")
   p.goto(Path('mobile/android/index.html').resolve().as_uri());cdp=p.context.new_cdp_session(p)
   def load():

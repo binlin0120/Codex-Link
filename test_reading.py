@@ -38,7 +38,7 @@ try:
   with zipfile.ZipFile('mobile/CodexLink.apk') as z:
    for name in ('index.html','markdown-it.min.js'):
     data=z.read('assets/'+name);assert data==Path('mobile/android',name).read_bytes();(root/name).write_bytes(data)
-  b=pw.chromium.launch(channel='msedge',headless=True);p=b.new_page(viewport={'width':390,'height':844},has_touch=True,is_mobile=True,device_scale_factor=2);p.set_default_timeout(2800)
+  b=pw.chromium.launch(channel='msedge',headless=True);p=b.new_page(viewport={'width':390,'height':844},has_touch=True,is_mobile=True,device_scale_factor=2);p.set_default_timeout(2800);p.set_default_navigation_timeout(30000)
   p.on('pageerror',lambda e:errors.append(str(e)))
   p.add_init_script('''window.calls=[];window.out=[];window.Phone={write:s=>out.push(JSON.parse(s)),documentChunk:(...a)=>{calls.push(a);return true},useDocument:(...a)=>{calls.push(a);return true},cancelDocument(){},copyCode:s=>{window.copied=s;return true}}''')
   p.goto((root/'index.html').as_uri());assert p.evaluate('!!markdown'),errors

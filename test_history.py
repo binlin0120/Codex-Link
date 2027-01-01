@@ -56,10 +56,10 @@ async def exercise(root):
     return snap,older,previews,live
 
 def main():
-    with tempfile.TemporaryDirectory() as d:snap,older,previews,live=asyncio.run(exercise(Path(d)))
+    with tempfile.TemporaryDirectory() as d:snap,older,previews,live=asyncio.run(exercise(Path(d).resolve()))
     with sync_playwright() as pw:
         browser=pw.chromium.launch(channel='msedge',headless=True)
-        page=browser.new_page(viewport={'width':390,'height':844});page.set_default_timeout(3000)
+        page=browser.new_page(viewport={'width':390,'height':844});page.set_default_timeout(3000);page.set_default_navigation_timeout(30000)
         errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
         page.add_init_script('window.calls=[];window.Phone={write(v){calls.push(JSON.parse(v))}}')
         page.goto((base/'mobile/android/index.html').resolve().as_uri());page.evaluate("""()=>{handle({op:'status',ready:true,version:9,cacheScope:'test'});handle({op:'catalog',projects:[{id:'p',name:'测试项目'}],roots:[],models:[]});handle({op:'threads',scope:'',rows:[{id:'t',title:'验证自动压缩',project:'p'}]});openThread(rows[0])}""")

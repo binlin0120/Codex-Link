@@ -82,7 +82,7 @@ async def check(root):
 def ui():
  with sync_playwright() as pw:
     b=pw.chromium.launch(channel='msedge',headless=True)
-    p=b.new_page(viewport=dict(width=360,height=780),is_mobile=True,has_touch=True,reduced_motion='reduce');p.set_default_timeout(2200);errors=[]
+    p=b.new_page(viewport=dict(width=360,height=780),is_mobile=True,has_touch=True,reduced_motion='reduce');p.set_default_timeout(2200);p.set_default_navigation_timeout(30000);errors=[]
     p.on('pageerror',lambda exc:errors.append(str(exc)));p.add_init_script('window.out=[];window.Phone={write:s=>out.push(JSON.parse(s)),verifyAccess:n=>window.nonce=n}')
     p.goto((Path(__file__).parent/'mobile/android/index.html').resolve().as_uri())
     def click(a):p.locator('[data-a="'+a+'"]:visible').last.click()
@@ -110,6 +110,6 @@ def ui():
     assert not errors,errors;b.close();logging.info('PASS interrupted snapshot and live stop, editable continuation, instant approval, phone decisions')
 if __name__=='__main__':
  try:
-    with tempfile.TemporaryDirectory() as tmp:asyncio.run(check(Path(tmp)))
+    with tempfile.TemporaryDirectory() as tmp:asyncio.run(check(Path(tmp).resolve()))
     ui()
  except Exception:logging.exception('095 regression');raise

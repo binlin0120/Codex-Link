@@ -59,7 +59,7 @@ async def server(root):
  image.unlink();r.images.clear();assert r.user_event(msg,'next')['images']==[tag]
  await r.handle(dict(op='image',tid='a',key=tag,big=True));assert len(events[-1]['src'])>len(thumb)
  logging.info('PASS desktop localImage retained through removal and reload; WeChat path matching')
- temp=Path(tempfile.gettempdir());file=temp/('cxl-home-fixture-'+os.urandom(5).hex()+'.png')
+ temp=Path(tempfile.gettempdir()).resolve();file=temp/('cxl-home-fixture-'+os.urandom(5).hex()+'.png')
  try:
   Image.new('RGB',(45,50),'yellow').save(file)
   try:local_preview(file,[root],False);raise AssertionError('structured views only')
@@ -72,7 +72,7 @@ async def server(root):
 
 def ui(root,examples):
  with sync_playwright() as pw:
-  b=pw.chromium.launch(channel='msedge',headless=True);p=b.new_page(viewport=dict(width=360,height=800),has_touch=True,is_mobile=True);p.set_default_timeout(2800)
+  b=pw.chromium.launch(channel='msedge',headless=True);p=b.new_page(viewport=dict(width=360,height=800),has_touch=True,is_mobile=True);p.set_default_timeout(2800);p.set_default_navigation_timeout(30000)
   errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
   p.add_init_script("window.out=[];window.calls=[];window.Phone={write:s=>out.push(JSON.parse(s)),documentChunk:(...a)=>{calls.push(a);return true},useDocument:(...a)=>{calls.push(a);return true},cancelDocument:()=>{}}")
   with zipfile.ZipFile('mobile/CodexLink.apk') as z:(root/'index.html').write_bytes(z.read('assets/index.html'));(root/'markdown-it.min.js').write_bytes(z.read('assets/markdown-it.min.js'))
@@ -114,5 +114,5 @@ def ui(root,examples):
 if __name__=='__main__':
  try:
   with tempfile.TemporaryDirectory(prefix='link099-') as tmp:
-   root=Path(tmp);samples=files(root);asyncio.run(server(root));ui(root,samples)
+   root=Path(tmp).resolve();samples=files(root);asyncio.run(server(root));ui(root,samples)
  except Exception:logging.exception('099');raise

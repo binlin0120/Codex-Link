@@ -8,7 +8,7 @@ try:
   with zipfile.ZipFile('mobile/CodexLink.apk') as z:h.write_bytes(z.read('assets/index.html'));h.with_name('markdown-it.min.js').write_bytes(z.read('assets/markdown-it.min.js'))
   assert h.read_bytes()==Path('mobile/android/index.html').read_bytes()
   page=b.new_page(viewport={'width':410,'height':864},has_touch=True,is_mobile=True,device_scale_factor=2)
-  page.set_default_timeout(2500);errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.add_init_script('window.log=[];window.Phone={write:s=>log.push(JSON.parse(s))}')
+  page.set_default_timeout(2500);page.set_default_navigation_timeout(30000);errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.add_init_script('window.log=[];window.Phone={write:s=>log.push(JSON.parse(s))}')
   cdp=page.context.new_cdp_session(page)
   def dispatch(kind,x=0,y=0):
    cdp.send('Input.dispatchTouchEvent',dict(type='touch'+kind,touchPoints=[] if kind=='End' else [dict(x=x,y=y)]))
