@@ -87,8 +87,10 @@ def ui():
   rx('status',version=9,ready=True,label='qa',computer='pc',projectFiles=True,inbox=True,instantAccess=True,livePolicy=True,persistentAccess=True,mobileAccess=True,documentLinks=True,cacheScope='pc');rx('catalog',projects=[dict(id='p',name='Project'),dict(id='q',name='Other')],models=[],roots=[]);rx('threads',rows=[dict(id=t,project='p' if t!='other' else 'q',title=t) for t in ['A','other','B']],scope='',more=False)
   cdp=p.context.new_cdp_session(p);box=p.locator('.resume').bounding_box();x=box['x']+box['width']*.76;y=box['y']+35
   for kind,dx in [('Start',0),('Move',-40),('Move',-125),('End',0)]:cdp.send('Input.dispatchTouchEvent',dict(type='touch'+kind,touchPoints=[] if kind=='End' else [dict(x=x+dx,y=y)]))
-  p.wait_for_timeout(340);assert p.inner_text('.resume b')=='other' and p.evaluate('!tid'),errors
+  p.wait_for_function("()=>!swipe && Date.now()>=ignoreClick");assert p.inner_text('.resume b')=='other' and p.evaluate('!tid'),errors
+  p.evaluate("document.addEventListener('click',e=>{if(e.target.closest('.stack'))e.stopImmediatePropagation()},{capture:true})")
   p.evaluate("upsert({id:'head',project:'p',title:'head'},true);draw(true)");p.locator('.resume').tap();p.locator('.chat').wait_for();assert p.evaluate('out.at(-1).op')=='open' ;assert p.evaluate('out.at(-1).tid')=='other',errors
+  assert p.evaluate("out.filter(x=>x.op==='open').length") == 1
   link='\u200b/D:/qa/优化清单.md';msgs=[dict(text='第一行 **示例**') for _ in range(36)]+[dict(text=f'[优化清单]({link})\n`[code]({link})`')]
   def snap():rx('snapshot',tid='other',turn='',messages=msgs)
   snap();rx('policy',tid='other',reported='full');assert p.evaluate('inherited()&&!grantStatus()');assert not p.locator('.dock,.tabs2').count() and p.locator('.editor .rail').is_visible()

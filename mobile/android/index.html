@@ -703,6 +703,27 @@ document.addEventListener('pointerdown',e=>{
  if(swipe)return;
  swipe={...wheelState(stack),x:e.clientX,y:e.clientY,id:e.pointerId,last:e.timeStamp}
 });
+// Some WebViews omit the synthetic click after a swipe. Complete a stationary
+// touch on the original card and cancel only that tap's synthetic click.
+let deckTap=null;
+document.addEventListener('touchstart',e=>{
+ const card=e.target.closest('.stack .rollerCard'),t=e.touches[0];
+ deckTap=card&&!modal&&view==='home'&&e.touches.length===1?
+  {card,id:card.dataset.thread,x:t.clientX,y:t.clientY,finger:t.identifier}:null
+},{passive:true});
+function movedOffCard(t,g){
+ return !t||t.identifier!==g.finger||Math.max(Math.abs(t.clientX-g.x),Math.abs(t.clientY-g.y))>=7
+}
+document.addEventListener('touchmove',e=>{
+ if(deckTap&&(e.touches.length!==1||movedOffCard(e.touches[0],deckTap)))deckTap=null
+},{passive:true});
+document.addEventListener('touchcancel',()=>{deckTap=null},{passive:true});
+document.addEventListener('touchend',e=>{
+ const g=deckTap;deckTap=null;
+ if(!g||e.touches.length||swipe||modal||view!=='home'||movedOffCard(e.changedTouches[0],g))return;
+ if(e.cancelable)e.preventDefault();
+ if(g.card.isConnected&&g.card.dataset.thread===g.id)openThread(threads.get(g.id))
+},{passive:false});
 function trackWheel(s,e){
  const dx=s.x-e.clientX,dy=s.y-e.clientY;
  if(!s.axis){
