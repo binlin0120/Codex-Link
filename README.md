@@ -2,7 +2,7 @@
 
 用 Android 手机接着处理 Windows 电脑上的 Codex 对话。电脑运行原版 Codex，手机可以看进度、追加指令、回答问题、处理审批和查看文件修改。
 
-**1.0.0-beta.2 公开测试** · [下载 Windows 伴侣](https://github.com/binlin0120/Codex-Link/releases/download/v1.0.0-beta.2/CodexLink-Setup.exe) · [下载 Android APK](https://github.com/binlin0120/Codex-Link/releases/download/v1.0.0-beta.2/CodexLink.apk) · [版本与校验文件](https://github.com/binlin0120/Codex-Link/releases)
+**1.0.0-beta.3 公开测试** · [下载 Windows 伴侣](https://github.com/binlin0120/Codex-Link/releases/download/v1.0.0-beta.3/CodexLink-Setup.exe) · [下载 Android APK](https://github.com/binlin0120/Codex-Link/releases/download/v1.0.0-beta.3/CodexLink.apk) · [版本与校验文件](https://github.com/binlin0120/Codex-Link/releases)
 
 <p align="center">
   <img width="30%" src="docs/home.png" alt="滑动选择最近的对话">
@@ -33,9 +33,9 @@
 
 两端在「版本更新」中可手动检查更新。要接收预发布版，请打开「包含测试版」。安装前会核对仓库、版本、更新清单签名、包大小与 SHA-256。手机还会核对包名、签名和版本号。结束共享后再更新电脑端。Android 安装需系统确认。
 
-首次下载请核对发布页的 `SHA256SUMS.txt`。Windows 安装器目前没有 Authenticode 发布者签名。Android 包名为 `dev.codex.linkprobe`，Beta 2 发布证书 SHA-256 为 `a8dae0b3bb41d165b0dd6ede3649e5f32c11ab8f416b96db20e863f0a3ad3b01`。
+首次下载请核对发布页的 `SHA256SUMS.txt`。Windows 安装器目前没有 Authenticode 发布者签名。Android 包名为 `dev.codex.linkprobe`，Beta 3 发布证书 SHA-256 为 `a8dae0b3bb41d165b0dd6ede3649e5f32c11ab8f416b96db20e863f0a3ad3b01`。
 
-共享流量通过 Tailscale 网络连接两端。更新检查会访问 GitHub。电脑状态和日志保存在 `%LOCALAPPDATA%\CodexLink`，旧安装可能沿用 `CodexLinkTest`。卸载电脑伴侣保留配对和偏好。提交问题前请移除个人路径、对话内容、设备编号、登录链接与密钥。不要公开上传完整数据目录。
+共享流量通过 Tailscale 网络连接两端。更新检查会访问 GitHub。发布接口暂不可用时，应用会读取同仓库的备用版本列表。两条路径使用相同的更新签名和安装包校验。电脑状态和日志保存在 `%LOCALAPPDATA%\CodexLink`，旧安装可能沿用 `CodexLinkTest`。卸载电脑伴侣保留配对和偏好。提交问题前请移除个人路径、对话内容、设备编号、登录链接与密钥。不要公开上传完整数据目录。
 
 ## 开发
 

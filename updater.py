@@ -32,7 +32,12 @@ def check(beta=False,config=CONFIG):
     if not re.fullmatch(r'[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+',repo) or not config['key']:
         return '发布仓库或签名公钥尚未配置。',None
     choices=[]
-    for t in json.loads(read('https://api.github.com/repos/'+repo+'/releases?per_page=30',4194304)):
+    try:
+        tags=json.loads(read('https://api.github.com/repos/'+repo+'/releases?per_page=30',4194304))
+    except (OSError, json.JSONDecodeError):
+        # Discovery only. Never retry failed signature or package checks via another source.
+        tags=json.loads(read('https://raw.githubusercontent.com/'+repo+'/main/updates/channels.json',65536))
+    for t in tags:
         if t['draft'] or (not beta and t['prerelease']) or not t['tag_name'].startswith('v'):continue
         v=t['tag_name'][1:]
         try:n=rank(v)

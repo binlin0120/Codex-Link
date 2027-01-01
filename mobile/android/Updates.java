@@ -52,7 +52,12 @@ final class Updates {
    JSONObject config=new JSONObject(read(a.getAssets().open("release-config.json"),8192));
    String repo=config.getString("repo"),key=config.getString("key");
    if(!repo.matches("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")||key.isEmpty())return r.put("message","发布仓库或签名公钥尚未配置。");
-   JSONArray tags=new JSONArray(read(open("https://api.github.com/repos/"+repo+"/releases?per_page=30"),4194304));
+   JSONArray tags;
+   try{
+    tags=new JSONArray(read(open("https://api.github.com/repos/"+repo+"/releases?per_page=30"),4194304));
+   }catch(IOException|JSONException unavailable){
+    tags=new JSONArray(read(open("https://raw.githubusercontent.com/"+repo+"/main/updates/channels.json"),65536));
+   }
    long current=rank(config.getString("version")),best=0;String version="";
    for(int i=0;i<tags.length();i++){
     JSONObject t=tags.getJSONObject(i);String tag=t.getString("tag_name");

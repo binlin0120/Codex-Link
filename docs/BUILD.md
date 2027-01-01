@@ -36,3 +36,5 @@ python -X utf8 -B acceptance/run.py prompts beta wheel reading 099 098 mobile 09
 维护分支时请将 release-config.json 中的仓库、版本及公钥更换为自己的配置，保持 AndroidManifest.xml、安装器和双端版本一致，递增 Android versionCode。Android 使用 LINK_KEYSTORE、LINK_KEY_PASS 和可选的 LINK_LINEAGE。签名文件、密码、旧证书轮换材料和更新私钥均不得提交。
 
 在独立发布目录放入 CodexLink.apk 和 CodexLink-Setup.exe。运行 `python release_manifest.py <目录> --key <外部私钥文件> --notes <说明>` 生成 release.json。更新清单使用 RSA SHA-256 签名，公钥是 Base64 编码的 DER SubjectPublicKeyInfo。发布时保留文件名，附带许可、第三方声明和校验文件，标签为 v 加版本号，测试版设置为预发布。流水线只验证构建，不持有发布密钥。
+
+发布后同步维护 main 分支下的 `updates/channels.json`。列表使用 GitHub Releases 的 tag_name、draft、prerelease 字段。只列已发布的版本，保留最新正式版和最新测试版。列表仅用于发现版本，客户端仍会从相应发布页下载并校验签名清单。

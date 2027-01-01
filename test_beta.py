@@ -15,7 +15,7 @@ class Cases(unittest.TestCase):
  def test_signed(self):
   b=lambda s:base64.b64encode(s).decode()
   priv=rsa.generate_private_key(public_exponent=65537,key_size=2048)
-  cfg=dict(repo='sample/local',protocol=9,version='1.0.0-beta.2',key=b(priv.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)))
+  cfg=dict(repo='sample/local',protocol=9,version='1.0.0-beta.3',key=b(priv.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)))
   payload=b'local sample'
   m=dict(version='1.0.0',repo=cfg['repo'],notes='升级测试',minProtocol=9,windows=dict(size=len(payload),sha256=b(hashlib.sha256(payload).digest())))
   def envelope():
@@ -28,6 +28,15 @@ class Cases(unittest.TestCase):
   self.assertTrue(updater.rank('1.0.0')>updater.rank('1.0.0-rc.12')>updater.rank('1.0.0-beta.200'))
   with patch.object(updater,'read',side_effect=[b'[{"tag_name":"v1.0.0","draft":false,"prerelease":false}]',raw]):
    self.assertEqual(updater.check(False,cfg)[1],m)
+  fallback=b'[{"tag_name":"v1.0.0","draft":false,"prerelease":false}]'
+  with patch.object(updater,'read',side_effect=[OSError('rate limit'),fallback,raw]) as calls:
+   self.assertEqual(updater.check(False,cfg)[1],m)
+   self.assertEqual(calls.call_args_list[1].args[0],'https://raw.githubusercontent.com/sample/local/main/updates/channels.json')
+  with patch.object(updater,'read',side_effect=[OSError('rate limit'),fallback,json.dumps(bad)]) as calls:
+   with self.assertRaises(InvalidSignature):updater.check(True,cfg)
+   self.assertEqual(calls.call_count,3)
+  with patch.object(updater,'read',side_effect=[OSError('rate limit'),b'[{"tag_name":"v2.0.0-beta.1","draft":false,"prerelease":true}]']):
+   self.assertIsNone(updater.check(False,cfg)[1])
   with tempfile.TemporaryDirectory() as temp:
    with patch.object(updater,'read',return_value=payload):self.assertEqual(updater.download(m,Path(temp),cfg).read_bytes(),payload)
    with patch.object(updater,'read',return_value=payload[::-1]):
@@ -92,7 +101,7 @@ class Cases(unittest.TestCase):
      if width==390:p.screenshot(path='acceptance/beta-'+name+'.png')
     def rx(op,**data):p.evaluate('s=>handle(s)',dict(op=op,**data))
     def load():
-     rx('status',ready=True,version=9,computer='本地测试电脑',label='共享中',extras=True,companion='1.0.0-beta.2',cacheScope='a',documentLinks=True,documentParts=True)
+     rx('status',ready=True,version=9,computer='本地测试电脑',label='共享中',extras=True,companion='1.0.0-beta.3',cacheScope='a',documentLinks=True,documentParts=True)
      rx('catalog',projects=[dict(id='p',name='示例项目',paths=['D:/Demo'])],models=[],roots=[])
      rx('threads',scope='',rows=[dict(id='t',title='整理项目文档',project='p',active=False)],more=False)
     hit('guideStart');shot('first');hit('close');load();hit('dash');hit('settings')

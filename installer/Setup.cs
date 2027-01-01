@@ -9,7 +9,7 @@ using Microsoft.Win32;
 class Setup {
  const string key=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexLink";
  const string run=@"Software\Microsoft\Windows\CurrentVersion\Run";
- const string version="1.0.0-beta.2";
+ const string version="1.0.0-beta.3";
  static string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","CodexLink");
  static string exe=Path.Combine(root,"CodexLink.exe"),setup=Path.Combine(root,"CodexLink-Setup.exe");
  static string menu=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Codex Link.lnk");

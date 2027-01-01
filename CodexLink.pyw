@@ -5,7 +5,7 @@ from bridge import DATA,K,U,wt,front,lookup,activate
 from shared import Runtime
 import webview
 from updater import Updates
-TITLE='Codex Link · 手机共享 1.0.0-beta.2'
+TITLE='Codex Link · 手机共享 1.0.0-beta.3'
 BASE=Path(__file__).parent
 CHECK='--check-build' in sys.argv
 SETTINGS=DATA/'panel093.json'
@@ -61,7 +61,7 @@ class Panel:
             if self.mode!='normal' or self.armed or self.rt.session:self.note='请先结束任务并退出共享 Codex，再更新伴侣。'
             elif ask('更新 Codex Link','下载并校验 '+u.release['version']+'，确认后退出伴侣并安装？'):u.run(self,install=True)
         if a=='diag':
-            report={'app':'1.0.0-beta.2','protocol':9,'mode':self.mode,'paired':self.rt.pin.is_file(),'phoneOnline':bool(self.phone),'network':self.net,'autoStart':autostart(),'time':time.strftime('%Y-%m-%d %H:%M:%S')}
+            report={'app':'1.0.0-beta.3','protocol':9,'mode':self.mode,'paired':self.rt.pin.is_file(),'phoneOnline':bool(self.phone),'network':self.net,'autoStart':autostart(),'time':time.strftime('%Y-%m-%d %H:%M:%S')}
             path=DATA/'diagnostics.json';path.write_text(json.dumps(report,ensure_ascii=False,indent=2),'utf8')
             self.note='已生成脱敏诊断报告。';os.startfile(str(path))
         if a=='reconnect':

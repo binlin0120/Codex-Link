@@ -118,7 +118,7 @@ class Session:
             raise RuntimeError('服务连接中断。')
         try:
             async with aio.timeout(15):
-                info=await request(1,'initialize',dict(clientInfo=dict(name='codex_link',version='1.0.0-beta.2'),capabilities=dict(experimentalApi=True)))
+                info=await request(1,'initialize',dict(clientInfo=dict(name='codex_link',version='1.0.0-beta.3'),capabilities=dict(experimentalApi=True)))
                 if Path(info['codexHome']).resolve()!=self.home:raise RuntimeError('会话目录与预期不一致，已停止。')
                 await w.send(json.dumps(dict(method='initialized')))
                 diag=await request(2,'server/diagnostics',{})
