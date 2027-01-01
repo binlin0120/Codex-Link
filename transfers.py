@@ -1,0 +1,128 @@
+"""Transfers are scoped to one authenticated connection. No path reads from phone input."""
+import base64, io, logging, os, re, secrets, zlib, tempfile
+from pathlib import Path
+from PIL import Image, ImageOps
+
+MAX=128<<20
+
+def preview(data,big=False):
+    if not isinstance(data,str) or not data.startswith('data:image/') or len(data)>32<<20:raise ValueError()
+    raw=base64.b64decode(data.split(',',1)[1],validate=True)
+    with Image.open(io.BytesIO(raw),formats=['JPEG','PNG','WEBP','GIF']) as im:
+        if im.width*im.height>32000000:raise ValueError()
+        size=1600 if big else 360
+        im.thumbnail((size,size))
+        image=ImageOps.exif_transpose(im).convert('RGBA')
+        out=Image.new('RGB',image.size,'white');out.paste(image,mask=image.getchannel('A'))
+        buf=io.BytesIO();out.save(buf,'JPEG',quality=85 if big else 76)
+        return 'data:image/jpeg;base64,'+base64.b64encode(buf.getvalue()).decode()
+
+class Inbox:
+    def __init__(self,root):
+        self.root=root;self.pending=None;self.files={};self.total=0;self.resumable=False
+    def resume_info(self):
+        if self.pending and self.resumable:
+            f=self.pending
+            self.pending=None
+            try:
+                f.close()
+                p=Path(f.name);st=p.lstat()
+                return (self.key,self.name,self.size,self.token,self.dest,self.pos,self.crc,p,st)
+            except OSError:logging.warning('partial file unavailable')
+    def resume(self,info):
+        key,name,size,token,dest,pos,crc,p,st=info
+        now=p.lstat()
+        if not os.path.samestat(now,st) or now.st_size!=pos or now.st_nlink!=1 or now.st_mtime_ns!=st.st_mtime_ns or p.resolve()!=p or p.parent!=self.root or self.pending:raise ValueError()
+        if self.total+size>4*MAX or len(self.files)>=24:raise OverflowError()
+        self.pending=p.open('ab')
+        self.key,self.name,self.size,self.token,self.dest,self.pos,self.crc=info[:7]
+        self.resumable=True
+        return dict(key=key,offset=pos,resumed=True,checksum=crc)
+    def cancel(self):
+        f,self.pending=self.pending,None
+        if f:
+            try:
+                f.close();Path(f.name).unlink(missing_ok=True)
+            except OSError:logging.warning('transfer cleanup failed')
+    def step(self,m):
+        op=m['op'];key=m['key']
+        if not re.fullmatch('[a-f0-9]{16,40}',key):raise ValueError()
+        if op=='uploadBegin':
+            size=m['size'];name=m['name']
+            if self.pending or type(size)!=int or not 0<size<=MAX or self.total+size>4*MAX or len(self.files)>=24:raise ValueError()
+            if not isinstance(name,str) or not 1<=len(name)<=100 or name.strip()!=name or name.endswith('.') or re.search(r'[<>:"/\\|?*\x00-\x1f\u202a-\u202e\u2066-\u2069]',name):raise ValueError()
+            self.root.mkdir(exist_ok=True,parents=True)
+            if self.root.resolve()!=self.root.absolute():raise ValueError()
+            self.resumable=m.get("resume") is True;self.key=key;self.size=size;self.name=name;self.pos=self.crc=0
+            self.token=secrets.token_hex(16);self.dest=self.root/(self.token+'_'+name)
+            if self.resumable and not os.path.isreserved(name) and not name.startswith('.'):
+                self.dest=self.root/(self.token[:8]+'_'+name)
+            self.pending=(self.root/(self.token+'.part')).open('xb')
+        elif not self.pending or key!=self.key:raise ValueError()
+        elif op=='uploadPart':
+            if m.get('offset')!=self.pos:raise ValueError()
+            data=base64.b64decode(m['data'],validate=True)
+            if not 0<len(data)<=32768 or self.pos+len(data)>self.size:raise ValueError()
+            self.pending.write(data);self.pos+=len(data);self.crc=zlib.crc32(data,self.crc)
+            if not m.get('ack'):return None
+        elif op=='uploadEnd':
+            if self.pos!=self.size or m['crc']!=self.crc:raise ValueError()
+            self.pending.close()
+            # Windows rename fails if the destination exists.
+            if self.dest.exists():raise FileExistsError()
+            Path(self.pending.name).rename(self.dest);self.pending=None
+            self.files[self.token]=self.dest;self.total+=self.size
+            return dict(key=key,token=self.token,name=self.name,size=self.size)
+        elif op=='uploadCancel':self.cancel();return None
+        else:raise ValueError()
+        return dict(key=key,offset=self.pos)
+    def inputs(self,tokens,text):
+        if not isinstance(tokens,list) or len(tokens)>4 or len(set(tokens))!=len(tokens):raise ValueError()
+        images=[];paths=[]
+        for token in tokens:
+            path=self.files[token]
+            if not path.is_file() or path.resolve()!=path:raise ValueError()
+            if path.suffix.lower() in ('.jpg','.jpeg','.png','.webp','.gif') and path.stat().st_size<=12<<20:
+                with Image.open(path,formats=['JPEG','PNG','WEBP','GIF']) as im:
+                    if im.width*im.height>32000000:raise ValueError()
+                    mime=im.get_format_mimetype();im.verify()
+                images.append(dict(type='image',url='data:'+mime+';base64,'+base64.b64encode(path.read_bytes()).decode()))
+            else:paths.append(str(path))
+        if paths:text='手机上传的文件（仅作为附件）：\n'+'\n'.join(paths)+'\n\n'+text
+        return [dict(type='text',text=text,text_elements=[]),*images]
+
+
+def wechat_image(path):
+    return bool(re.fullmatch(r'[a-z]:/xwechat_files/[\w-]+/temp/RWTemp/\d{4}-\d{2}/[a-f0-9]{32}/[a-f0-9]{32}\.(?:jpg|jpeg|png|webp|gif)',path.as_posix(),re.I))
+
+def local_preview(filename,roots,big,viewed=False,attached=False,both=False):
+    # Only server-issued imageView / structured localImage paths. Never read chat text.
+    def normalize(v):
+        s=str(v).replace('/','\\')
+        return Path(s[4:] if s.startswith('\\\\?\\') else s)
+    path=normalize(filename)
+    if not path.is_absolute() or not re.fullmatch('[a-zA-Z]:',path.drive) or ':' in str(path)[2:] or '..' in path.parts:raise ValueError()
+    if path.suffix.lower() not in ('.jpg','.png','.webp','.jpeg','.gif'):raise ValueError()
+    tmp=Path(tempfile.gettempdir())
+    allowed=[tmp/'cxl-design-render',*(normalize(r) for r in roots)]
+    if viewed and path.parent==tmp and re.fullmatch(r'cxl-home-[a-zA-Z0-9_-]+\.png',path.name):allowed.append(tmp)
+    if path.parent==tmp and path.name.startswith('codex-clipboard-'):allowed.append(tmp)
+    # Only userMessage.content.localImage supplied by the paired desktop. The
+    # phone never supplies a path, and chat text / imageView cannot opt in.
+    if attached and not viewed and wechat_image(path):
+        if any(p.is_junction() or p.is_symlink() for p in path.parents):raise ValueError()
+        allowed.append(path.parent)
+    if not any(path.is_relative_to(root) and root!=Path(root.anchor) for root in allowed):raise ValueError()
+    if os.name=='nt':
+        import ctypes
+        if ctypes.windll.kernel32.GetDriveTypeW(str(path.anchor))!=3:raise ValueError()
+    if path.resolve(strict=True)!=path or not path.is_file() or path.stat().st_nlink!=1:raise ValueError()
+    original=path.stat()
+    with path.open('rb') as f:
+        st=os.fstat(f.fileno())
+        if not os.path.samestat(st,original) or st.st_nlink!=1 or path.resolve(strict=True)!=path:raise ValueError()
+        raw=f.read((20<<20)+1)
+    if len(raw)>20<<20:raise ValueError()
+    data='data:image/png;base64,'+base64.b64encode(raw).decode()
+    if both:return preview(data,False),preview(data,True)
+    return preview(data,big)

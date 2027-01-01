@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.codex.linkprobe" android:versionCode="23" android:versionName="1.0.0-beta.2">
+<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+<uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36" />
+<uses-permission android:name="android.permission.INTERNET"/>
+<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+<uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
+<application android:icon="@drawable/link" android:label="Codex Link" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false" android:debuggable="false" android:extractNativeLibs="true">
+<provider android:name=".Probe$Share" android:authorities="dev.codex.linkprobe.preview" android:exported="false" android:grantUriPermissions="true"/>
+<service android:name=".Probe$LinkService" android:exported="false" android:foregroundServiceType="connectedDevice" android:stopWithTask="true"/>
+<activity android:name=".Probe" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
+</application></manifest>

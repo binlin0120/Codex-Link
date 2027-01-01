@@ -1,0 +1,56 @@
+name: Build and test
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  windows-android:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: '1'
+      GOMAXPROCS: '4'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: mobile/net/go.mod
+          cache-dependency-path: mobile/net/go.sum
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Prepare dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          if ($LASTEXITCODE) { exit 1 }
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006"
+      - name: Build Windows companion
+        working-directory: mobile/net
+        run: go build -trimpath -ldflags="-s -w" -o ../linknet.exe .
+      - name: Check installer
+        run: |
+          python -m PyInstaller --clean --noconfirm CodexLink.spec
+          if ($LASTEXITCODE) { exit 1 }
+          python installer/build.py
+      - name: Build test APK with disposable certificate
+        run: |
+          $env:LINK_KEYSTORE = Join-Path $env:RUNNER_TEMP 'test.jks'
+          $env:LINK_KEY_PASS = [guid]::NewGuid().ToString()
+          keytool -genkeypair -keystore $env:LINK_KEYSTORE -storepass:env LINK_KEY_PASS -alias test -keyalg RSA -keysize 2048 -validity 30 -dname 'CN=CI Test'
+          if ($LASTEXITCODE) { exit 1 }
+          python mobile/build_android.py
+      - name: Offline fixtures
+        run: python -X utf8 -B acceptance/run.py prompts beta wheel reading 099 098 mobile 096 097 history 095 094 controls
+      - name: Report failed checks
+        if: failure()
+        run: Get-ChildItem acceptance/test_*.log | ForEach-Object { Get-Content $_.FullName -Tail 30 }
