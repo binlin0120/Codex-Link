@@ -66,7 +66,7 @@ async def run(root):
     logging.info('PASS simulated command accept and full-access consent only (no real permissions changed)')
     r.clear();r.catalogued=True;r.register(dict(id='p',name='P',roots=[dict(path=str(root))]))
     async def index(method,**params):
-        assert method=='thread/list' and params['currentAccountOnly'] and not params['archived'] and params['modelProviders']==[]
+        assert method=='thread/list' and not params['currentAccountOnly'] and not params['archived'] and params['modelProviders']==[]
         start=int(params.get('cursor',0));end=min(155,start+params['limit']);return dict(data=[dict(id=f't{i}',name=f'thread{i}',projectId='p') for i in range(start,end)],nextCursor=str(end) if end<155 else None)
     r.rpc=index;r.send_page(await index('thread/list',**r.thread_query(limit=24)),'')
     while r.next_pages['']:await r.load('')

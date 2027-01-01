@@ -1,4 +1,4 @@
-"""Only manage listed threads from the authenticated account. Never delete local files directly."""
+"""Only manage listed threads from the paired computer. Never delete local files directly."""
 import logging, secrets, time
 from controls095 import Notice
 from activity_cards import display_user

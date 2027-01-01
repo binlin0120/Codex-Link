@@ -1,11 +1,11 @@
 import ctypes as ct,json,logging,os,queue,socket,sys,threading,time,winreg
 from pathlib import Path
 from logging.handlers import RotatingFileHandler
-from bridge import DATA,K,U,wt,front,lookup,activate
+from bridge import DATA,K,U,wt,front,lookup,activate,companion_window
 from shared import Runtime
 import webview
-from updater import Updates
-TITLE='Codex Link · 手机共享 1.0.0-beta.4'
+from updater import Updates,CONFIG
+TITLE='Codex Link'
 BASE=Path(__file__).parent
 CHECK='--check-build' in sys.argv
 SETTINGS=DATA/'panel093.json'
@@ -34,7 +34,7 @@ def autostart(enabled=None):
 class Panel:
     def __init__(self):
         self.events=queue.Queue();self.rt=Runtime(self.events);self.mode='normal';self.net='未启动';self.phone='';self.since=0
-        self.projects=[];self.note='只允许已配对的手机查看和控制对话。';self.armed=0;self.tray=None
+        self.projects=[];self.note='只允许已配对的手机查看和控制对话。';self.armed=0;self.tray=None;self.tray_timer=None;self.tray_pending=False
         self.settings=[False,False,False,False];self.started=False
         try:
             values=json.loads(SETTINGS.read_text('utf8'))
@@ -42,7 +42,7 @@ class Panel:
         except (ValueError,OSError,TypeError):pass
         self.settings[1]=autostart();self.rt.access_prompt=confirm_full
         self.default_inbox=self.rt.remote.inbox_root
-        self.updates=Updates(DATA);self.updates.prefs.setdefault("beta","-" in TITLE.split()[-1]);self.rt.remote.allow_file=self.permitted_file
+        self.updates=Updates(DATA);self.updates.prefs.setdefault("beta","-" in CONFIG["version"])
         self.last_seen=self.updates.prefs.get('lastSeen','');self.phoneModel=self.updates.prefs.get('model','')
         if INBOX.exists():
             try:
@@ -61,7 +61,7 @@ class Panel:
             if self.mode!='normal' or self.armed or self.rt.session:self.note='请先结束任务并退出共享 Codex，再更新伴侣。'
             elif ask('更新 Codex Link','下载并校验 '+u.release['version']+'，确认后退出伴侣并安装？'):u.run(self,install=True)
         if a=='diag':
-            report={'app':'1.0.0-beta.4','protocol':9,'mode':self.mode,'paired':self.rt.pin.is_file(),'phoneOnline':bool(self.phone),'network':self.net,'autoStart':autostart(),'time':time.strftime('%Y-%m-%d %H:%M:%S')}
+            report={'app':CONFIG['version'],'protocol':9,'mode':self.mode,'paired':self.rt.pin.is_file(),'phoneOnline':bool(self.phone),'network':self.net,'autoStart':autostart(),'time':time.strftime('%Y-%m-%d %H:%M:%S')}
             path=DATA/'diagnostics.json';path.write_text(json.dumps(report,ensure_ascii=False,indent=2),'utf8')
             self.note='已生成脱敏诊断报告。';os.startfile(str(path))
         if a=='reconnect':
@@ -77,15 +77,30 @@ class Panel:
             if self.rt.session or self.mode!='normal':
                 self.note='请先保存任务并从托盘退出共享的 Codex，再退出伴侣。';window.show()
             else:window.destroy()
-    def permitted_file(self,path):
-        result=U.MessageBoxTimeoutW(None,'仅授权手机预览、下载和分享以下文件，5 分钟内有效。\n\n'+path+'\n\n仅在本人刚刚发起此操作时同意。','项目外文件授权',0x40000|0x10000|0x100|0x24,0,25000)
-        return result==6
     def connect(self):
         if self.rt.auth:os.startfile(self.rt.auth);return
         self.net='连接中';self.rt.resume.set()
     def launch(self):
         if self.mode=='normal' and lookup()[0]=='closed':
+            self.tray_pending=self.settings[0]
             self.armed=0;self.mode='connecting';self.connect();self.rt.start.set()
+    def minimize_on_share(self,*_):
+        # Native UI timer: a hidden/background WebView can suspend its JS polls.
+        if not self.tray_pending or not self.settings[0]:return
+        session=self.rt.session
+        if not session or not session.verified:return
+        try:
+            if self.tray and self.tray.Visible:
+                window.native.Hide()
+                if window.native.Visible:return
+                target='tray'
+            else:
+                window.minimize();target='taskbar'
+            self.tray_pending=False
+            logging.info('panel: auto minimized to %s after verified share',target)
+        except Exception as e:
+            self.tray_pending=False
+            logging.warning('panel: auto minimize failed %s',type(e).__name__)
     def tick(self):
         while not self.events.empty():
             ev=self.events.get_nowait();kind=ev[0]
@@ -102,14 +117,14 @@ class Panel:
             elif kind=='paused':self.net='已暂停'
             elif kind=='project':self.projects.append(ev[1])
             elif kind=='phone':
-                self.phone=ev[1];self.since=time.monotonic()
+                self.phone=ev[1];self.since=ev[3] if self.phone else 0
                 if self.phone:
-                    self.last_seen=time.strftime('%m-%d %H:%M');self.updates.prefs['lastSeen']=self.last_seen;self.updates.save()
+                    self.last_seen=ev[2];self.updates.prefs['lastSeen']=self.last_seen;self.updates.save()
             elif kind in ('shared','connecting','offline'):
                 self.mode=kind
-                if kind=='shared' and self.settings[0]:window.hide() if self.tray else window.minimize()
+                if kind=='shared' and not self.tray_timer:self.minimize_on_share()
             elif kind=='ended':
-                self.mode='normal';window.show()
+                self.tray_pending=False;self.mode='normal';window.show()
                 if ev[1]:self.note='未确认共享握手，请先从托盘退出原版 Codex。'
             elif kind=='failure':self.note='共享线程已停止，请重新打开面板。'
     def state(self,a):
@@ -152,6 +167,9 @@ class Panel:
                 i=3 if a=='theme' else int(a[-1]);new=not self.settings[i]
                 if i==1:autostart(new)
                 self.settings[i]=new;SETTINGS.write_text(json.dumps(self.settings),'utf8')
+                if i==0:
+                    self.tray_pending=new and self.mode in ('connecting','shared')
+                    if not self.tray_timer:self.minimize_on_share()
             elif a in ('chooseInbox','resetInbox'):
                 from directories import local
                 dest=self.default_inbox
@@ -179,9 +197,27 @@ class Panel:
         seconds=int(time.monotonic()-self.since) if self.phone else 0
         if self.tray:self.tray.Text='Codex Link · '+('已连接' if self.phone else self.net)
         u=self.updates
-        return dict(peerName=self.phoneModel,peerSeen=self.last_seen,node=self.rt.net_id,unknown=current=='unknown',update=u.message,available=bool(u.release),checking=u.busy,prefs=u.prefs,mobileTrust=bool(self.rt.mobile_trust),inbox=str(self.rt.remote.inbox_root),settings=self.settings,pc=socket.gethostname(),version='Codex '+ver,online=bool(self.phone),net=self.net,running=self.net in ('已就绪','连接中','重新连接中'),state=state,action=action,duration=('%02d:%02d:%02d'%(seconds//3600,seconds//60%60,seconds%60)) if self.phone else '—',phone=name,projects=[p['name'] for p in self.projects],note=self.note)
+        health=' · '.join(['未找到原版 Codex' if current=='unknown' else 'Codex 已检测',
+             '共享已连接' if self.mode=='shared' else '共享待启动',
+             '网络已就绪' if self.rt.net_id else '网络待连接', '已配对' if name else '待配对'])
+        return dict(health=health,deviceName=getattr(getattr(self.rt,'remote',None),'device_name','') if self.phone else '',peerName=self.phoneModel,peerSeen=self.last_seen,node=self.rt.net_id,unknown=current=='unknown',appVersion=CONFIG['version'],update=u.message,available=bool(u.release),checking=u.busy,prefs=u.prefs,mobileTrust=bool(self.rt.mobile_trust),inbox=str(self.rt.remote.inbox_root),settings=self.settings,pc=socket.gethostname(),version='Codex '+ver,online=bool(self.phone),net=self.net,running=self.net in ('已就绪','连接中','重新连接中'),state=state,action=action,duration=('%02d:%02d:%02d'%(seconds//3600,seconds//60%60,seconds%60)) if self.phone else '—',phone=name,projects=[p['name'] for p in self.projects],note=self.note)
 
 class API:
+    def balance_settings(self):
+        try:return panel.rt.remote.relay.settings()
+        except Exception:return {'invalid':True}
+
+    def balance_save(self,form):
+        from relay_balance import Invalid
+        try:
+            if form.get('mode')=='off':
+                panel.rt.remote.relay.clear()
+                return dict(ok=True,text='已关闭并清除这台电脑上的余额设置。')
+            value=panel.rt.remote.relay.save(form)
+            return dict(ok=True,text='已保存，余额 '+value)
+        except Invalid as e:return dict(ok=False,text=str(e))
+        except Exception:return dict(ok=False,text='查询或保存失败，请检查网络、接口和返回格式。原设置未更改。')
+
     def update(self,action=''):
         try:return panel.state(action)
         except Exception as e:logging.warning('panel: %s',type(e).__name__);return panel.state('')
@@ -195,7 +231,12 @@ def loaded():
             icon=Icon(str(BASE/'link09.ico'));window.native.Icon=icon
             if not CHECK:
                 tray=Forms.NotifyIcon();tray.Icon=icon;tray.Text=TITLE
-                def show(*_):window.native.Show();window.native.Activate()
+                def show(*_):
+                    panel.tray_pending=False
+                    window.native.Show()
+                    if window.native.WindowState==Forms.FormWindowState.Minimized:
+                        window.native.WindowState=Forms.FormWindowState.Normal
+                    window.native.Activate()
                 menu=Forms.ContextMenuStrip()
                 for title,action in [('显示伴侣','show'),('暂停手机连接','pause'),('恢复手机连接','resume'),('重新连接','reconnect'),('检查更新','check'),('退出伴侣','exit')]:
                     def clicked(sender,event,action=action):
@@ -208,6 +249,8 @@ def loaded():
                     item=menu.Items.Add(title);item.Click+=clicked
                 tray.ContextMenuStrip=menu;panel.menu=menu
                 tray.DoubleClick+=show;tray.Visible=True;panel.tray=tray
+                timer=Forms.Timer();timer.Interval=250;timer.Tick+=panel.minimize_on_share
+                timer.Start();panel.tray_timer=timer
         window.native.Invoke(Action(setup))
         if CHECK:
             for _ in range(50):
@@ -222,6 +265,7 @@ def closing():
     if not CHECK and (panel.rt.session or panel.mode=='connecting'):
         threading.Thread(target=window.hide if panel.tray else window.minimize,daemon=True).start();return False
     panel.rt.stop.set()
+    if panel.tray_timer:panel.tray_timer.Stop();panel.tray_timer.Dispose()
     if panel.tray:panel.tray.Visible=False;panel.tray.Dispose()
 
 def main():
@@ -231,7 +275,7 @@ def main():
         K.CreateMutexW.restype=wt.HANDLE
         mutex=K.CreateMutexW(None,False,r'Local\CodexLinkOriginalWindowV3')
         if not mutex:raise ct.WinError(ct.get_last_error())
-        if ct.get_last_error()==183:front(U.FindWindowW(None,TITLE));return
+        if ct.get_last_error()==183:front(companion_window(TITLE));return
         DATA.mkdir(exist_ok=True,parents=True)
         logging.basicConfig(level=logging.INFO,format='%(asctime)s %(message)s',handlers=[RotatingFileHandler(DATA/'launch.log',maxBytes=150000,backupCount=1,encoding='utf8')]);logging.getLogger('websockets').setLevel(logging.CRITICAL)
     assert (BASE/'mobile'/'linknet.exe').is_file()

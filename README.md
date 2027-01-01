@@ -1,8 +1,18 @@
+<img align="right" src="docs/codex-link.png" width="88" alt="眨眼的 Codex Link">
+
 # Codex Link
 
-用 Android 手机接着处理 Windows 电脑上的 Codex 对话。电脑运行原版 Codex，手机可以看进度、追加指令、回答问题、处理审批和查看文件修改。
+**出门前给 Codex 安排了半小时的活，回家才发现，它第一分钟就有个问题。**
 
-**1.0.0-beta.4 公开测试** · [下载 Windows 伴侣](https://github.com/binlin0120/Codex-Link/releases/download/v1.0.0-beta.4/CodexLink-Setup.exe) · [下载 Android APK](https://github.com/binlin0120/Codex-Link/releases/download/v1.0.0-beta.4/CodexLink.apk) · [版本与校验文件](https://github.com/binlin0120/Codex-Link/releases)
+> 要保留旧版登录页吗？
+
+要。
+
+就这一个字，我在楼下等电梯的时候就能回。
+
+所以有了 **Codex Link**。你在 Windows 电脑上跟 Codex 聊到哪儿，掏出 Android 手机就能接着聊。它有问题，你随手就能回。它想跑条命令，你看完再决定。任务还在跑，也能补一句「哦对了，刚才忘了说……」
+
+[下载安装包](https://github.com/binlin0120/Codex-Link/releases) · [看 19 秒演示](docs/CodexLink-demo.mp4) · [首次连接](docs/START.md) · [常见问题](docs/FAQ.md)
 
 <p align="center">
   <img width="30%" src="docs/home.png" alt="滑动选择最近的对话">
@@ -10,33 +20,48 @@
   <img width="30%" src="docs/beta-diff.png" alt="分段查看文件差异">
 </p>
 
-[查看手机操作演示（约 19 秒）](docs/CodexLink-demo.mp4) · [配对、通知和文件常见问题](docs/FAQ.md)
+<sub>手机界面使用示例数据，依次为最近对话、项目文件和代码差异。</sub>
 
-图片和视频来自使用示例数据的界面测试。项目独立维护，与 OpenAI、Tailscale 无隶属关系。使用 Codex 所需的账号、服务和费用由使用者自行安排。
+## 拿快递这一路
 
-## 第一次连接
+- **等电梯**　在手机首页翻到刚才的对话，看看 Codex 忙到哪儿了。
+- **刚出楼门**　手机响了。点开通知，回它一个「要」。
+- **排队取件**　从相册发张圈好的截图，比来回解释「左边那个，再往右一点」省事多了。
+- **往回走**　它想跑测试。看一眼命令，点「允许」。
+- **回到家**　在电脑上打开同一条对话，翻了翻这一路追加的需求。好像只有快递是按原计划来的。
 
-1. 在 Windows x64 上安装并运行一次微软商店版 Codex，完成登录。电脑需要 Edge WebView2。先保存任务并从托盘退出原版 Codex，再安装并打开 Codex Link 伴侣。
-2. 通过伴侣启动共享 Codex，按提示登录 Tailscale。在 Android 9 及以上的 ARM64 手机上安装 APK，登录同一网络。两端内置网络组件。
-3. 在手机上选中自己的电脑，在电脑端核对手机编号后确认配对。先打开一条已有对话，确认两边显示一致。
-4. 需要后台提醒时，在手机系统中允许通知，并在应用中打开审批提醒和后台连接。部分手机需要单独允许后台耗电。连接常驻通知和审批提醒分开控制。
+## 怎么连上
 
-## 使用要点
+1. **电脑**　用 Windows x64，装好 WebView2 和微软商店版 Codex。登录成功后，保存工作，从托盘退出 Codex。打开 Windows 伴侣，点「共享启动 Codex」。
+2. **手机**　用 Android 9 或以上的 ARM64 手机，装好 APK。两端都内置了 Tailscale，登录同一个 Tailscale 网络即可。
+3. **配对**　手机选电脑，电脑核对手机编号并确认。在手机打开最近的对话，对一下两边最后一条消息。
 
-- 首页滑动查看最近对话。按项目查找会话，查看任务状态，输入草稿按电脑区分。
-- 当前对话收到问题或审批会自动弹卡。多个请求依次显示。手动收起后，可从聊天右上角菜单重新打开。应用在后台且连接正常时，可通过通知回到相关对话。静音时间、系统限制和断网会影响送达。
-- 可上传附件、预览项目文件和分段读取差异。恢复中断的传输时会校验已有内容。
-- 配对后手机能读取对话并发起操作。长期授权会扩大手机权限。仅对自己控制的设备开启，丢失设备时立即在电脑上撤销授权、取消配对，并在 Tailscale 管理设备。
-- 手机连接依赖电脑在线及共享会话运行。手机离线时请先检查伴侣状态、网络账号与后台限制。原版 Codex 更新可能影响兼容性。
+输入框旁的「＋」可以发图片、视频和文件。查找消息、编辑长文或重新同步，点对话右上角的「⋯」。想置顶、改名、归档或删除，进「管理对话」。
 
-## 更新与隐私
+想在锁屏时收到提醒，记得允许系统通知，在应用里打开后台连接和提问、审批提醒。让电脑保持联网、共享运行。你可以下楼，电脑先别睡。
 
-两端在「版本更新」中可手动检查更新。要接收预发布版，请打开「包含测试版」。安装前会核对仓库、版本、更新清单签名、包大小与 SHA-256。手机还会核对包名、签名和版本号。结束共享后再更新电脑端。Android 安装需系统确认。
+<details>
+<summary>还有几个顺手的功能</summary>
 
-首次下载请核对发布页的 `SHA256SUMS.txt`。Windows 伴侣和安装器使用「林琛」自签名 Authenticode 证书，Windows 可能显示未知发布者。证书 SHA-256 为 `5832baf4a4f3033915a4b1c134fda6bfdd4c0e5be1beffeaa39b9e2b452bb81f`。请勿自行导入系统根信任库。Android 包名为 `dev.codex.linkprobe`，Android 发布证书 SHA-256 为 `a8dae0b3bb41d165b0dd6ede3649e5f32c11ab8f416b96db20e863f0a3ad3b01`。
+- 长按对话可以置顶，也能按正文搜索。想在没信号时翻翻最近的文字，可以在设置里开启离线阅读。
+- 「设备」页第二张卡显示当前账号可查的 Codex 额度和重置时间。用中转站的话，在电脑伴侣的「设备与连接 → 中转站余额」里，可以手动记余额，也可以填自己的只读查询接口。
+- 手机能预览图片、PDF、音视频和部分 Office 内容。传文件中途断线，重新连接后可以按[续传说明](docs/FAQ.md)接着传。
 
-共享流量通过 Tailscale 网络连接两端。更新检查会访问 GitHub。发布接口暂不可用时，应用会读取同仓库的备用版本列表。两条路径使用相同的更新签名和安装包校验。电脑状态和日志保存在 `%LOCALAPPDATA%\CodexLink`，旧安装可能沿用 `CodexLinkTest`。卸载电脑伴侣保留配对和偏好。提交问题前请移除个人路径、对话内容、设备编号、登录链接与密钥。不要公开上传完整数据目录。
+</details>
 
-## 开发
+<details>
+<summary>版本、升级与配对权限</summary>
 
-见 [构建和验证](docs/BUILD.md)。项目自有代码采用 [MIT](LICENSE) 许可。第三方组件沿用各自许可，详见 [第三方声明](THIRD-PARTY-NOTICES.txt)。
+正式版 **1.0.0**，安装包和 `SHA256SUMS.txt` 见[发布页](https://github.com/binlin0120/Codex-Link/releases)。手机点「设置 → 关于与更新」，电脑展开「版本更新」即可检查更新，想尝鲜就勾选「包含测试版」。旧测试包迁移请看[升级指南](docs/START.md)。
+
+配对后，手机可以查看这台电脑上各账号的本地 Codex 对话并发起操作。对话里的附件、生成图和本地文件链接可以直接打开，包括项目外文件。共用电脑时请留意可见范围。换手机时，记得在伴侣里撤销旧设备的长期授权并取消配对。
+
+Windows 伴侣和安装器使用「林琛」自签名 Authenticode 证书，Windows 可能显示未知发布者。证书 SHA-256 为 `5832baf4a4f3033915a4b1c134fda6bfdd4c0e5be1beffeaa39b9e2b452bb81f`。Android 包名为 `io.github.binlin0120.codexlink`，Android 发布证书 SHA-256 为 `a8dae0b3bb41d165b0dd6ede3649e5f32c11ab8f416b96db20e863f0a3ad3b01`。
+
+两端通过 Tailscale 连接，更新从 GitHub 获取。电脑端日志在 `%LOCALAPPDATA%\CodexLink`。提交问题时记得遮住对话内容、个人路径、设备编号和密钥。
+
+</details>
+
+---
+
+社区独立开发 · [构建与验证](docs/BUILD.md) · [反馈问题](https://github.com/binlin0120/Codex-Link/issues) · [MIT](LICENSE) · [第三方声明](THIRD-PARTY-NOTICES.txt)

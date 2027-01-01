@@ -18,7 +18,7 @@ def files(root):
   for n in (2,1):z.writestr('ppt/slides/slide%d.xml'%n,'<a:sld xmlns:a="urn:test"><a:p><a:r><a:t>内容%d</a:t></a:r></a:p></a:sld>'%n)
   z.writestr('ppt/presentation.xml','<p xmlns:r="urn:id"><sldId r:id="A"/><sldId r:id="B"/></p>')
   z.writestr('ppt/_rels/presentation.xml.rels','<r><node Id="A" Target="slides/slide2.xml"/><node Id="B" Target="slides/slide1.xml"/></r>')
- assert '表格内容' in read('验收报告.docx')['text'];assert 'B1 215' in read('表格.xlsx')['text'] and '验收数据' in read('表格.xlsx')['text']
+ assert any(item.get('table')==[['表格内容']] for item in read('验收报告.docx')['layout']);assert '表格内容' in read('验收报告.docx')['text'];assert 'B1 215' in read('表格.xlsx')['text'] and '验收数据' in read('表格.xlsx')['text']
  t=read('演示.pptx')['text'];assert t.index('内容2')<t.index('内容1') and '第 2 页' in t
  with zipfile.ZipFile(root/'bad.docx','w') as z:z.writestr('word/document.xml','<!DOCTYPE xml><xml/>')
  assert 'text' not in read('bad.docx')
@@ -43,7 +43,7 @@ async def server(root):
  events=[];r.emit=lambda op,**kw:events.append(dict(op=op,**kw))
  async def rpc(method,**kw):
   if method=='thread/loaded/list':return dict(data=['x','hidden','y','stopped'])
-  assert method=='thread/list' and kw['currentAccountOnly'] and not kw['archived']
+  assert method=='thread/list' and not kw['currentAccountOnly'] and not kw['archived']
   return dict(data=[dict(id=k,projectId='p',status=dict(type='idle' if k=='stopped' else 'active')) for k in ['x','y','stopped']])
  r.rpc=rpc;await r.sync_tasks();assert set(r.rows_by_id)=={'x','y','a'}
  original=r.inbox.inputs

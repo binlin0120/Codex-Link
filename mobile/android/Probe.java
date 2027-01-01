@@ -1,4 +1,4 @@
-package dev.codex.linkprobe;
+package io.github.binlin0120.codexlink;
 import android.app.*;
 import java.io.*;
 import android.content.Context;
@@ -115,10 +115,11 @@ public class Probe extends Activity {
   if(code==96){String key=requesting;requesting="";setOption(key,results.length>0&&results[0]==0&&canNotify(),true);}
  }
  @Override protected void onStart(){super.onStart();transport.checkGap();visible=true;if(enabled())setOption(KEEP,canNotify());}
- @Override protected void onResume(){super.onResume();if(preview!=null)preview.onResume();transport.checkGap();checkLink();if(ready){web.evaluateJavascript("linkSetting('',false);resumePrompts()",null);deliver();}}
- @Override protected void onStop(){if(reader!=null)reader.dismiss();if(preview!=null)preview.onPause();guidePending=false;visible=false;transport.background=true;super.onStop();}
+ @Override protected void onResume(){super.onResume();if(locked){authenticate();return;}if(preview!=null)preview.onResume();transport.checkGap();checkLink();if(ready){web.evaluateJavascript("linkSetting('',false);resumePrompts()",null);deliver();}}
+ @Override protected void onStop(){if(reader!=null)reader.dismiss();if(preview!=null)preview.onPause();guidePending=false;visible=false;transport.background=true;if(lockEnabled()&&!authenticating){closePreview(false);cover(true);}super.onStop();}
  @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);deliver();}
  private void deliver(){
+  if(locked)return;receiveShare(getIntent());
   String a=getIntent().getAction();if(!ready||a==null||!a.matches("link[.]thread[.][a-zA-Z0-9_-]{1,128}"))return;
   closePreview(true);getIntent().setAction(null);web.evaluateJavascript("notificationOpen('"+a.substring(12)+"')",null);
  }
@@ -126,6 +127,62 @@ public class Probe extends Activity {
  WebView web;
  boolean ready;
  Handler h=new Handler(Looper.getMainLooper());
+ // The shared intent only queues data. Choosing a chat and attaching it are separate user actions.
+ private volatile Uri[] sharedFiles;
+ private volatile String sharedText="";
+ private volatile boolean locked,authenticating,importNow;
+ private android.widget.Button gate;
+ private boolean lockEnabled(){return getSharedPreferences("network",MODE_PRIVATE).getBoolean("appLock",false);}
+ private void cover(boolean value){
+  locked=value;gate.setVisibility(value?View.VISIBLE:View.GONE);web.setVisibility(value?View.INVISIBLE:View.VISIBLE);
+  if(value||lockEnabled())getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+  else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+ }
+ private void authenticated(boolean ok){
+  authenticating=false;
+  if(!ok||isDestroyed())return;
+  if(!locked)getSharedPreferences("network",MODE_PRIVATE).edit().putBoolean("appLock",!lockEnabled()).apply();
+  cover(false);if(ready){web.evaluateJavascript("if(modal==='privacy')sheet();resumePrompts()",null);deliver();}
+ }
+ private void authenticate(){
+  if(authenticating||isDestroyed()||!visible)return;
+  KeyguardManager k=getSystemService(KeyguardManager.class);
+  if(k==null||!k.isDeviceSecure()){
+   if(locked)gate.setText("请先在系统设置中恢复锁屏密码，再点此解锁");
+   else guideToast("请先设置手机锁屏密码");return;
+  }
+  authenticating=true;
+  try{
+   String title=locked?"解锁 Codex Link":"确认更改应用锁";
+   if(Build.VERSION.SDK_INT>=29){
+    new android.hardware.biometrics.BiometricPrompt.Builder(this).setTitle(title).setDeviceCredentialAllowed(true).build()
+     .authenticate(new CancellationSignal(),getMainExecutor(),new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback(){
+       @Override public void onAuthenticationSucceeded(android.hardware.biometrics.BiometricPrompt.AuthenticationResult r){authenticated(true);}
+       @Override public void onAuthenticationError(int code,CharSequence msg){authenticated(false);}
+     });
+   }else startActivityForResult(k.createConfirmDeviceCredentialIntent(title,""),92);
+  }catch(RuntimeException e){authenticating=false;guideToast("暂时无法验证，请重试");}
+ }
+ private void receiveShare(Intent i){
+  try{
+   boolean multi=Intent.ACTION_SEND_MULTIPLE.equals(i.getAction());
+   if(!multi&&!Intent.ACTION_SEND.equals(i.getAction()))return;
+   i.setAction(null);sharedFiles=null;sharedText="";
+   ArrayList<Uri> items=multi?i.getParcelableArrayListExtra(Intent.EXTRA_STREAM):new ArrayList<>();
+   if(items==null)items=new ArrayList<>();
+   if(!multi&&i.hasExtra(Intent.EXTRA_STREAM))items.add(i.getParcelableExtra(Intent.EXTRA_STREAM));
+   if(items.size()>4)throw new IOException();
+   for(Uri u:items){
+    if(u==null||!"content".equals(u.getScheme())||u.getAuthority()==null||u.getAuthority().contains(getPackageName())||
+     checkUriPermission(u,android.os.Process.myPid(),android.os.Process.myUid(),Intent.FLAG_GRANT_READ_URI_PERMISSION)!=android.content.pm.PackageManager.PERMISSION_GRANTED)throw new IOException();
+   }
+   String text=i.getStringExtra(Intent.EXTRA_TEXT);
+   if(text!=null&&text.length()>3999)throw new IOException();
+   sharedText=text==null?"":text;sharedFiles=items.toArray(new Uri[0]);
+   if(ready)web.evaluateJavascript("draw(true)",null);
+   guideToast("请选择目标对话，再点「添加分享内容」");
+  }catch(Exception ex){guideToast("分享内容不可用，最多 4 个文件和 3999 字");}
+ }
  private String accessNonce;
  private void finishVerification(boolean approved){
   String n=accessNonce;accessNonce=null;
@@ -133,7 +190,29 @@ public class Probe extends Activity {
    web.evaluateJavascript("verifiedMobile('"+n+"',"+approved+")",null);
  }
  public class Phone {
-  @JavascriptInterface public boolean isVisible(){return visible;}
+  @JavascriptInterface public boolean appLocked(){return lockEnabled();}
+  @JavascriptInterface public void toggleLock(){runOnUiThread(()->{if(!locked)authenticate();});}
+  @JavascriptInterface public void clearOffline(){
+   android.content.SharedPreferences prefs=getSharedPreferences("local-ui",MODE_PRIVATE);android.content.SharedPreferences.Editor change=prefs.edit();
+   for(String k:prefs.getAll().keySet())if(k.startsWith("pc-")&&k.endsWith("-offline"))change.remove(k);
+   change.apply();
+  }
+  @JavascriptInterface public int shareLength(){return sharedText.length();}
+  @JavascriptInterface public int incomingCount(){return sharedFiles==null?-1:sharedFiles.length;}
+  @JavascriptInterface public String takeShare(){
+   if(locked||!visible||sharedFiles==null)return "";
+   String text=sharedText;sharedText="";importNow=sharedFiles.length>0;if(!importNow)sharedFiles=null;return text;
+  }
+  @JavascriptInterface public void dropShare(){importNow=false;sharedText="";sharedFiles=null;}
+  @JavascriptInterface public boolean isVisible(){return visible&&!locked;}
+  @JavascriptInterface public String deviceName(){
+   try{
+    String name=android.provider.Settings.Global.getString(getContentResolver(),"device_name");
+    if(name==null)return "";
+    name=name.replaceAll("\\p{Cntrl}","").trim();
+    return name.substring(0,name.offsetByCodePoints(0,Math.min(40,name.codePointCount(0,name.length()))));
+   }catch(RuntimeException ignored){return "";}
+  }
   @JavascriptInterface public String deviceModel(){return Build.MANUFACTURER+" "+Build.MODEL;}
   @JavascriptInterface public String loadLocal(String key){
    if(key==null||key.length()>160)return "";
@@ -202,11 +281,28 @@ public class Probe extends Activity {
     d.append(0,bytes);runOnUiThread(()->export(d,share?"share":"save"));
    }catch(Exception e){runOnUiThread(()->guideToast("无法缓存文件，请检查可用空间"));}
   }
+  // Revision is issued by the PC for this exact version. No external path is accepted.
+  @JavascriptInterface public int resumeDocument(int id,String name,int total,String scope){
+   synchronized(Probe.this){
+    try{
+     if(scope==null||scope.length()>512||total<=262144)return 0;
+     String hash=new java.math.BigInteger(1,java.security.MessageDigest.getInstance("SHA-256").digest((scope+"|"+name+"|"+total).getBytes(StandardCharsets.UTF_8))).toString(16);
+     cancelDownload();Document d=new Document(Probe.this,name,total);download=d;downloadId=id;
+     File part=new File(d.file.getParentFile(),"doc-"+hash+".part");
+     if(part.isFile()&&part.length()>0&&part.length()<total&&part.length()%262144==0&&part.lastModified()>System.currentTimeMillis()-1800000L){
+      if(!part.renameTo(d.file))return 0;
+     }
+     if(!d.file.renameTo(part))return 0;
+     d.checkpoint=part;return (int)part.length();
+    }catch(Exception e){return 0;}
+   }
+  }
+  @JavascriptInterface public void pauseDocument(int id){synchronized(Probe.this){if(downloadId==id)pauseDownload();}}
   @JavascriptInterface public boolean documentChunk(int id,String name,int total,int offset,String data){
    synchronized(Probe.this){
     try{
      if(data.length()>350000)return false;
-     if(offset==0){cancelDownload();download=new Document(Probe.this,name,total);downloadId=id;}
+     if(offset==0&&(download==null||downloadId!=id||download.file.length()!=0)){cancelDownload();download=new Document(Probe.this,name,total);downloadId=id;}
      if(download==null||id!=downloadId||!download.name.equals(name)||download.size!=total)return false;
      download.append(offset,Base64.decode(data,Base64.NO_WRAP));return true;
     }catch(Exception e){cancelDownload();return false;}
@@ -286,9 +382,14 @@ public class Probe extends Activity {
  // Only snapshots explicitly exported from the read-only viewer can be shared.
  private Document download;private int downloadId;
  private synchronized void cancelDownload(){
-  if(download!=null&&!download.complete())download.file.delete();download=null;
+  if(download!=null&&!download.complete()){download.file.delete();if(download.checkpoint!=null)download.checkpoint.delete();}download=null;
+ }
+ private synchronized void pauseDownload(){
+  if(download!=null&&download.checkpoint!=null&&download.checkpoint.length()>0)download=null;
+  else cancelDownload();
  }
  static final class Document {
+  File checkpoint;
   final String name,type;final File file;final int size;final boolean viewable;
   final long until=SystemClock.elapsedRealtime()+900000;
   static String mime(String ext){
@@ -320,8 +421,10 @@ public class Probe extends Activity {
    new Handler(Looper.getMainLooper()).postDelayed(()->file.delete(),1800000);
   }
   void append(int offset,byte[] bytes)throws IOException{
-   if(file.length()!=offset||offset<0||bytes.length!=Math.min(262144,size-offset))throw new IOException();
-   try(FileOutputStream out=new FileOutputStream(file,true)){out.write(bytes);}
+   File target=checkpoint==null?file:checkpoint;
+   if(target.length()!=offset||offset<0||bytes.length!=Math.min(262144,size-offset))throw new IOException();
+   try(FileOutputStream out=new FileOutputStream(target,true)){out.write(bytes);}
+   if(target.length()==size&&checkpoint!=null){if(!target.renameTo(file))throw new IOException();checkpoint=null;}
   }
   boolean complete(){return file.isFile()&&file.length()==size&&SystemClock.elapsedRealtime()<until;}
  }
@@ -447,6 +550,20 @@ public class Probe extends Activity {
  }
  private Document saving;
 
+ // VideoView's default seek jumps to the previous keyframe. That can be
+ // the start of the clip even when the user drags close to the end.
+ private static final class PreviewVideo extends android.widget.VideoView {
+  private android.media.MediaPlayer prepared;
+  PreviewVideo(Context context){super(context);}
+  @Override public void seekTo(int ms){
+   if(prepared!=null && getDuration()>0){
+    try{prepared.seekTo(ms,android.media.MediaPlayer.SEEK_CLOSEST);return;}
+    catch(IllegalStateException released){prepared=null;}
+   }
+   super.seekTo(ms);
+  }
+  @Override public void stopPlayback(){prepared=null;super.stopPlayback();}
+ }
  private android.app.Dialog reader;
  private void openReader(Document doc){
   if(!visible||!ready||!doc.complete())return;
@@ -479,19 +596,46 @@ public class Probe extends Activity {
     prev.setOnClickListener(v->{page[0]--;render.run();});next.setOnClickListener(v->{page[0]++;render.run();});
     dialog.setOnDismissListener(d->{worker.execute(pdf::close);worker.shutdown();reader=null;});dialog.show();render.run();
    }else if(doc.type.startsWith("video/")||doc.type.startsWith("audio/")){
-    android.widget.VideoView video=new android.widget.VideoView(this);panel.addView(video,new android.widget.LinearLayout.LayoutParams(-1,0,1));
+    PreviewVideo video=new PreviewVideo(this);
+    panel.addView(video,new android.widget.LinearLayout.LayoutParams(-1,0,1));
     android.widget.MediaController controller=new android.widget.MediaController(this);video.setMediaController(controller);
     video.setOnErrorListener((mp,w,x)->{guideToast("设备不支持此媒体格式，请使用其他应用");dialog.dismiss();return true;});
-    video.setOnPreparedListener(mp->{video.start();controller.show(4000);});
+    video.setOnPreparedListener(mp->{
+     if(doc.type.startsWith("video/"))video.prepared=mp;
+     video.start();controller.show(4000);
+    });
     dialog.setOnDismissListener(d->{video.stopPlayback();reader=null;});dialog.show();video.setVideoURI(Share.add(this,doc));
    }else guideToast("请使用其他应用打开");
   }catch(Exception e){dialog.dismiss();guideToast("无法预览，请检查格式或使用其他应用");}
+ }
+ // SAF document IDs are opaque. Show a virtual location, never a numeric ID as a path.
+ static String location(String provider,String id){
+  if("com.android.providers.downloads.documents".equals(provider)){
+   if(id!=null&&id.startsWith("raw:")){
+    int slash=id.lastIndexOf('/');
+    if(slash>4)return id.substring(4,slash);
+   }
+   return "系统文件管理器 → 下载（搜索文件名）";
+  }
+  if("com.android.externalstorage.documents".equals(provider)&&id!=null){
+   int colon=id.indexOf(':');
+   if(colon>0){
+    String label=id.startsWith("primary:")?"内部存储":"外部存储";
+    int slash=id.lastIndexOf('/');
+    return slash>colon?label+" / "+id.substring(colon+1,slash):label;
+   }
+  }
+  return "系统文件管理器 → 最近使用（搜索文件名）";
  }
  private void remembered(String name,Uri dest){
   try{
    android.content.SharedPreferences prefs=getSharedPreferences("local-ui",MODE_PRIVATE);
    JSONArray old=new JSONArray(prefs.getString("downloads","[]")),list=new JSONArray();
-   list.put(name+" · "+java.text.DateFormat.getDateTimeInstance().format(new Date())+"\n"+dest.getLastPathSegment());
+   String actual=name;
+   try(android.database.Cursor c=getContentResolver().query(dest,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)){
+    if(c!=null&&c.moveToFirst()&&!c.isNull(0))actual=c.getString(0);
+   }catch(RuntimeException ignored){}
+   list.put(actual+" · "+java.text.DateFormat.getDateTimeInstance().format(new Date())+"\n"+location(dest.getAuthority(),dest.getLastPathSegment()));
    for(int i=0;i<Math.min(29,old.length());i++)list.put(old.getString(i));
    prefs.edit().putString("downloads",list.toString()).apply();
   }catch(Exception ignored){Log.w("CodexLink","download history unavailable");}
@@ -515,6 +659,7 @@ public class Probe extends Activity {
  private ValueCallback<Uri[]> selected;
  @Override protected void onActivityResult(int code,int result,Intent data){
   super.onActivityResult(code,result,data);
+  if(code==92){authenticated(result==RESULT_OK);return;}
   if(code==94){
    Document doc=saving;saving=null;
    Uri dest=result==RESULT_OK&&data!=null?data.getData():null;
@@ -544,6 +689,8 @@ public class Probe extends Activity {
   web=new WebView(this);
   android.widget.FrameLayout frame=new android.widget.FrameLayout(this);
   frame.addView(web);
+  gate=new android.widget.Button(this);gate.setText("点此解锁 Codex Link");gate.setOnClickListener(v->authenticate());
+  frame.addView(gate,new android.widget.FrameLayout.LayoutParams(-1,-1));cover(lockEnabled());
   getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
   if(Build.VERSION.SDK_INT>=30){
    getWindow().setDecorFitsSystemWindows(false);
@@ -562,6 +709,7 @@ public class Probe extends Activity {
   web.setWebChromeClient(new WebChromeClient(){
    @Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> cb,FileChooserParams params){
     if(selected!=null || !ready || !"file:///android_asset/index.html".equals(v.getUrl()))return false;
+    if(importNow&&sharedFiles!=null&&!locked){Uri[] incoming=sharedFiles;sharedFiles=null;importNow=false;cb.onReceiveValue(incoming);return true;}
     String[] types=params.getAcceptTypes();
     String type=(types!=null && types.length==1)?types[0]:"*/*";
     boolean media="image/*".equals(type)||"video/*".equals(type);
@@ -595,6 +743,7 @@ public class Probe extends Activity {
   web.loadUrl("file:///android_asset/index.html");
  }
  private void navigateBack(){
+  if(locked){moveTaskToBack(true);return;}
   if(preview!=null){closePreview(true);return;}
   if(!ready){moveTaskToBack(true);return;}
   web.evaluateJavascript("goBackToList()",res->{
@@ -602,7 +751,7 @@ public class Probe extends Activity {
   });
  }
  @Override public void onBackPressed(){navigateBack();}
- protected void onDestroy(){if(reader!=null)reader.dismiss();closePreview(false);if(isFinishing())stopService(new Intent(this,LinkService.class));ready=false;cancelDownload();if(selected!=null){selected.onReceiveValue(null);selected=null;}transport.unbind(this);web.destroy();web=null;super.onDestroy();}
+ protected void onDestroy(){if(reader!=null)reader.dismiss();closePreview(false);if(isFinishing())stopService(new Intent(this,LinkService.class));ready=false;pauseDownload();if(selected!=null){selected.onReceiveValue(null);selected=null;}transport.unbind(this);web.destroy();web=null;super.onDestroy();}
 
  // This singleton never keeps a destroyed Activity. The service and the page share one
  // consumer of the native stream; a renderer is not needed to post or expire notices.

@@ -84,10 +84,11 @@ class Timeline:
             self.split()
             for item in t.get('items',[]):
                 kind=item.get('type')
-                if kind=='imageView' and project:
+                if kind in ('imageView','imageGeneration') and project:
                     self.split()
                     event=project(item,t['id'])
-                    if events and events[-1].get('viewed') and events[-1]['vt']==t['id']:
+                    if not event:continue
+                    if events and events[-1].get('viewed') and events[-1]['vt']==t['id'] and bool(event.get('generated'))==bool(events[-1].get('generated')):
                         events[-1]['viewed'].extend(event['viewed'])
                     else:events.append(event)
                 if kind=='contextCompaction':
@@ -101,7 +102,7 @@ class Timeline:
                     else:events[-1]['count']=len(self.groups[key])
                 if kind in ('userMessage','agentMessage'):
                     event=project(item,t['id']) if kind=='userMessage' and project else dict(text=display_user(usertext(item)) if kind=='userMessage' else item.get('text',''),me=kind=='userMessage')
-                    if event['text'] or event.get('images'):
+                    if event['text'] or event.get('images') or event.get('attachments'):
                         self.split()
                         events.append(event)
         return events

@@ -1,8 +1,8 @@
 """Small, allowlisted phone adapter, bound to the connected desktop WebSocket."""
 import asyncio as aio, json, logging, secrets, time, contextlib, zlib, base64
 
-import hashlib
-from transfers import preview,local_preview
+import hashlib, re
+from transfers import preview,local_preview,PreviewOutsideScope
 from pathlib import Path
 from activity_cards import Cards,display_user,Timeline
 
@@ -10,6 +10,8 @@ class Remote:
     def __init__(self):
         self.up=self.phone=None
         self.pending={}
+        # Unlike history, live compaction belongs to the desktop, not a phone connection.
+        self.live_compactions={}
         self.cards=Cards(self)
         self.clear()
 
@@ -18,10 +20,14 @@ class Remote:
         self.timer=self.batch=None
         self.epoch=object()
         self.before=None
+        for job in getattr(self,'warming',{}).values():job.cancel()
+        self.warming={};self.warm_slots=aio.Semaphore(2)
         self.images={};self.image_cache={};self.known=set();self.incremental=False
         self.user_turn='';self.compacting={};self.revision=0;self.merge_turn=False;self.partial_turn=''
         self.current=''
         self.live=''
+        self.retry=None
+        self.stream_failure=None
         self.allowed=set()
         self.rows=[]
         self.paged=False
@@ -62,6 +68,7 @@ class Remote:
             self.phone.write(wire+b'\n')
 
     def connect_desktop(self,up,pid):
+        self.live_compactions.clear()
         self.up=up
         self.cards=Cards(self)
         self.pid=pid
@@ -70,6 +77,7 @@ class Remote:
 
     def disconnect_desktop(self,up):
         if up is self.up:
+            self.live_compactions.clear()
             self.up=None
             for fut in list(self.pending.values()):
                 if not fut.done():fut.set_exception(ConnectionError())
@@ -88,6 +96,42 @@ class Remote:
             return await aio.wait_for(fut,25)
         finally:self.pending.pop(seq,None)
 
+    @staticmethod
+    def connection_error(error):
+        # A terminal SSE disconnect can be reported as "other" after the last retry.
+        if str((error or {}).get('message','')).lower().startswith('stream disconnected before completion:'):return True
+        info=(error or {}).get('codexErrorInfo')
+        return isinstance(info,dict) and not info.keys().isdisjoint({
+            'httpConnectionFailed','responseStreamConnectionFailed',
+            'responseStreamDisconnected','responseTooManyFailedAttempts'})
+
+    def stream_state(self,tid,last):
+        key=(tid,last.get('id'))
+        if last.get('status')=='failed' and (self.stream_failure==key or self.connection_error(last.get('error'))):
+            return dict(streamFailed=True)
+        if last.get('status')=='inProgress' and self.retry and key==(self.retry['tid'],self.retry['turn']):
+            return dict(retry=self.retry)
+        return {}
+
+    def track_compaction(self,method,p):
+        tid=p.get('threadId')
+        if not tid:return
+        item=p.get('item') or {}
+        turn=p.get('turnId') or (p.get('turn') or {}).get('id')
+        if not turn and tid==self.current:turn=self.live
+        active=self.live_compactions.get(tid)
+        if method=='item/started' and item.get('type')=='contextCompaction' and turn:
+            if not active and len(self.live_compactions)>=128:
+                self.live_compactions.pop(next(iter(self.live_compactions)))
+            self.live_compactions[tid]=(turn,item.get('id'))
+        elif active:
+            same=not turn or turn==active[0]
+            finished=method=='item/completed' and item.get('type')=='contextCompaction' and (
+                not active[1] or not item.get('id') or active[1]==item['id'])
+            if (same and (finished or method in ('thread/compacted','turn/completed'))) or (
+                    method=='turn/started' and not same) or method=='thread/closed':
+                self.live_compactions.pop(tid,None)
+
     def observe(self,up,desktop,msg):
         if self.up is not up:return False
         rid=msg.get('id')
@@ -99,6 +143,7 @@ class Remote:
                 if 'error' in msg:fut.set_exception(RuntimeError('request failed'))
                 else:fut.set_result(msg.get('result',{}))
             return True
+        if not desktop:self.track_compaction(m,p)
         try:self.cards.track(up,desktop,msg)
         except Exception as exc:logging.warning('activity skipped %s',type(exc).__name__)
         if not self.phone:return False
@@ -113,7 +158,27 @@ class Remote:
         if desktop or not self.current or p.get('threadId')!=self.current:return False
         tid=self.current
         turn=p.get('turn') or {}
+        if self.live and p.get('turnId')==self.live:
+            if m=='error':
+                err=p.get('error') or {}
+                # Only expose the counter; provider messages and details may contain secrets.
+                label=re.match(r'(?i)^reconnecting[. …]*(?:(\d{1,6})\s*/\s*(\d{1,6}))?',str(err.get('message','')))
+                if p.get('willRetry') is True and (label or self.connection_error(err)):
+                    self.flush()
+                    self.retry=dict(tid=tid,turn=self.live,state='retrying')
+                    if label and label[1] and 0<int(label[1])<=int(label[2]):
+                        self.retry.update(attempt=int(label[1]),total=int(label[2]))
+                    self.emit('streamStatus',**self.retry)
+                elif p.get('willRetry') is False and self.connection_error(err):
+                    self.stream_failure=(tid,self.live)
+            elif self.retry and ((m in ('item/agentMessage/delta','item/reasoning/textDelta',
+                    'item/reasoning/summaryTextDelta','item/plan/delta') and p.get('delta')) or
+                    (m=='item/started' and (p.get('item') or {}).get('type') in
+                     ('commandExecution','fileChange','mcpToolCall','webSearch'))):
+                self.retry=None
+                self.emit('streamStatus',tid=tid,turn=self.live,state='recovered')
         if m=='turn/started':
+            self.retry=self.stream_failure=None
             self.live=turn.get('id','')
             self.emit('turn',tid=tid,turn=self.live)
             self.nframes=0
@@ -130,13 +195,23 @@ class Remote:
             state='busy' if m=='item/started' else ('auto' if ct and self.user_turn==ct else 'done')
             if cid:self.compacting[cid]=state
             self.emit('compaction',tid=tid,cid=cid,cturn=ct,compact=state)
-        elif m=='item/completed' and p.get('item',{}).get('type')=='imageView':
+        elif m=='item/completed' and p.get('item',{}).get('type') in ('imageView','imageGeneration'):
             self.timeline.split()
-            self.emit('viewed',tid=tid,**self.user_event(p['item'],p.get('turnId') or self.live))
+            event=self.user_event(p['item'],p.get('turnId') or self.live)
+            if not event:return False
+            self.emit('viewed',tid=tid,**event)
+            # Capture only live structured views, before a tool overwrites its temp file.
+            key=event['viewed'][0]
+            if not event.get('generated') and tid in self.allowed and key not in self.warming and len(self.warming)<24:
+                self.warming[key]=aio.create_task(self.warm_view(tid,key,self.epoch))
         elif m=='turn/completed':
+            if self.live and turn.get('id') and turn['id']!=self.live:return False
+            self.retry=None
+            if turn.get('status')=='failed' and self.connection_error(turn.get('error')):
+                self.stream_failure=(tid,turn.get('id'))
             logging.info('phone: turn finished status=%s frames=%d',turn.get('status'),getattr(self,'nframes',0))
             self.live='';self.approvals.clear()
-            self.emit('turn',tid=tid,turn='',failed=turn.get('status')=='failed',interrupted=turn.get('status')=='interrupted')
+            self.emit('turn',tid=tid,turn='',**self.stream_state(tid,turn),failed=turn.get('status')=='failed',interrupted=turn.get('status')=='interrupted')
             aio.create_task(self.reconcile(tid,turn.get('id'),self.epoch))
 
         return False
@@ -151,11 +226,31 @@ class Remote:
             try:await self.snapshot(tid,turn_id)
             except Exception:self.emit('error',text='同步失败，请重新打开对话。')
 
+    def remember_image(self,tag,params,inline,path):
+        if tag not in self.images and len(self.images)>=512:self.images.pop(next(iter(self.images)))
+        if inline:
+            budget=32<<20
+            for prior,(request,source,local) in reversed(self.images.items()):
+                if prior!=tag and source:
+                    if len(source)+len(inline)>budget:self.images[prior]=(request,'',local)
+                    else:budget-=len(source)
+        self.images[tag]=(params,inline,path)
+
     def user_event(self,item,turn):
+        if item.get('type')=='imageGeneration':
+            if item.get('status') not in ('completed','succeeded'):return
+            path=item.get('savedPath')
+            raw=item.get('result')
+            data=''
+            if isinstance(raw,str) and raw and len(raw)<(24<<20):
+                data=raw if raw.startswith('data:image/') else 'data:image/png;base64,'+raw
+            if not data and not path:return
+            tag=hashlib.sha256(json.dumps([self.current,turn,'generated',item['id']]).encode()).hexdigest()[:28]
+            self.remember_image(tag,None,data,path)
+            return dict(viewed=[tag],generated=True,vt=turn)
         if item.get('type')=='imageView':
             tag=hashlib.sha256(json.dumps([self.current,turn,item['id'],item['path']]).encode()).hexdigest()[:28]
-            if tag not in self.images and len(self.images)>=512:self.images.pop(next(iter(self.images)))
-            self.images[tag]=(None,'',item['path'])
+            self.remember_image(tag,None,'',item['path'])
             return dict(viewed=[tag],vt=turn)
         text=display_user(self.text(item));images=[]
         for i,x in enumerate(item.get('content',[])):
@@ -164,48 +259,60 @@ class Remote:
             params={k:ref[k] for k in ('turnId','itemId','index','sourceKey') if k in ref}
             tag=hashlib.sha256(json.dumps([self.current,params],sort_keys=True).encode()).hexdigest()[:28]
             url=x.get('url') or ''
-            if tag not in self.images and len(self.images)>=512:self.images.pop(next(iter(self.images)))
             path=x.get('path') if x.get('type')=='localImage' else None
             inline=url if url.startswith('data:image/') and len(url)<(24<<20) else ''
-            if inline:
-                budget=32<<20
-                for prior,(request,source,local) in reversed(self.images.items()):
-                    if prior!=tag and source:
-                        if len(source)+len(inline)>budget:self.images[prior]=(request,'',local)
-                        else:budget-=len(source)
-            self.images[tag]=(params,inline,path)
+            self.remember_image(tag,params,inline,path)
             images.append(tag)
         return dict(me=True,text=text,**({'images':images} if images else {}))
 
+    async def warm_view(self,tid,key,epoch):
+        try:
+            async with self.warm_slots:
+                if self.epoch is epoch and self.current==tid and tid in self.allowed:
+                    await self.local_pair(tid,key,self.images[key][2],True,epoch)
+        except Exception:
+            pass  # Best effort only; an explicit request retries and reports the reason.
+        finally:
+            if self.warming.get(key) is aio.current_task():self.warming.pop(key)
+
+    async def local_pair(self,tid,key,path,viewed,epoch):
+        # Never accept paths from the phone. Cache both sizes only for this issued key.
+        stamp=(tid,key,str(path));now=time.monotonic()
+        self.image_cache={k:v for k,v in self.image_cache.items() if now-v[0]<900}
+        if stamp in self.image_cache:return self.image_cache[stamp][1]
+        pid=self.rows_by_id.get(tid,{}).get('project')
+        roots=[Path(v) for v in self.projects.get(pid,{}).get('paths',[])]
+        pair=await aio.to_thread(local_preview,path,roots+[self.inbox_root],False,
+                                 viewed=viewed,attached=not viewed,both=True)
+        if epoch is self.epoch and self.current==tid and key in self.images:
+            self.image_cache[stamp]=(now,pair)
+            while len(self.image_cache)>36 or sum(len(a)+len(b) for _,(a,b) in self.image_cache.values())>12<<20:
+                self.image_cache.pop(next(iter(self.image_cache)))
+        return pair
+
     async def image(self,msg):
         tid=msg['tid'];key=msg['key'];big=msg.get('big') is True;epoch=self.epoch
+        reason=None;out=''
         try:
             params,data,path=self.images[key]
-            if path and params is not None and not data:
-                # Temp attachments can disappear after the thumbnail is displayed.
-                # Reuse a bounded pair only while this desktop still reports that attachment.
-                stamp=(tid,key,str(path));now=time.monotonic()
-                self.image_cache={k:v for k,v in self.image_cache.items() if now-v[0]<900}
-                cached=self.image_cache.get(stamp)
-                if not cached:
-                    pid=self.rows_by_id.get(tid,{}).get('project')
-                    roots=[Path(v) for v in self.projects.get(pid,{}).get('paths',[])]
-                    pair=await aio.to_thread(local_preview,path,roots+[self.inbox_root],big,attached=True,both=True)
-                    if epoch is not self.epoch:return
-                    cached=(now,pair);self.image_cache[stamp]=cached
-                    while len(self.image_cache)>36 or sum(len(a)+len(b) for _,(a,b) in self.image_cache.values())>12<<20:
-                        self.image_cache.pop(next(iter(self.image_cache)))
-                out=cached[1][int(big)]
-            elif path and params is None:
-                pid=self.rows_by_id.get(tid,{}).get('project')
-                roots=[Path(v) for v in self.projects.get(pid,{}).get('paths',[])]
-                out=await aio.to_thread(local_preview,path,roots+[self.inbox_root],big,viewed=True)
+            if path and not data:
+                job=self.warming.get(key)
+                if job:await aio.shield(job)
+                if epoch is not self.epoch:return
+                pair=await self.local_pair(tid,key,path,params is None,epoch)
+                out=pair[int(big)]
             else:
+                if not data and params is None:raise FileNotFoundError()
                 if not data:data=(await self.rpc('thread/images/read',threadId=tid,**params))['url']
+                if epoch is not self.epoch:return
                 out=await aio.to_thread(preview,data,big)
+        except PreviewOutsideScope:reason='restricted'
+        except FileNotFoundError:reason='missing'
+        except (ValueError,TypeError):reason='unavailable'
         except Exception as e:
-            logging.info('image unavailable: %s',type(e).__name__);out=''
-        if epoch is self.epoch:self.emit('image',tid=tid,key=key,big=big,src=out)
+            logging.info('image temporarily unavailable: %s',type(e).__name__)
+        if self.epoch is epoch and self.current==tid and tid in self.allowed:
+            self.emit('image',tid=tid,key=key,big=big,src=out,**({'reason':reason} if reason else {}))
 
     @staticmethod
     def pages_for(messages,first=32768):
@@ -263,7 +370,7 @@ class Remote:
             if self.live or not turns or turns[-1]['id']!=tail or turns[-1]['status']=='inProgress':return
             events=self.history(turns[-1:])
             if len(events)<=1000 and sum(len(e.get('text','').encode())+256 for e in events)<=524288:
-                self.emit('snapshot',tid=tid,tail=tail,turn='',interrupted=turns[-1]['status']=='interrupted',
+                self.emit('snapshot',tid=tid,tail=tail,**self.stream_state(tid,turns[-1]),turn='',interrupted=turns[-1]['status']=='interrupted',
                           messages=self.pack_events(events),rev=self.revision,timeline=True,older=self.cursor)
                 return
         self.before=before
@@ -277,6 +384,13 @@ class Remote:
             self.images={};self.revision+=1
             if any(i['type']=='userMessage' for i in last.get('items',[])):self.user_turn=last['id']
             messages=self.history(turns)[::-1]
+            # turns/list can omit the item entirely until compression completes.
+            active=self.live_compactions.get(tid)
+            if self.live and active and active[0]==self.live:
+                prior=next((x for x in messages if x.get('cturn')==self.live and x.get('cid')==active[1]),None)
+                if prior:messages.remove(prior)
+                messages.insert(0,dict(compact='busy',cturn=self.live,cid=active[1]))
+                logging.info('phone: restored active context compaction')
         for t in ([] if self.inline else reversed(turns[-25:])):
             for i in reversed(t.get('items',[])):
                 if i['type'] not in ('agentMessage','userMessage'):continue
@@ -289,7 +403,7 @@ class Remote:
         self.remaining=8000000-sum(len(x.get('text','')) for x in messages)
         self.cursor=self.next_cursor()
         logging.info('phone: snapshot prepared in %d ms, turns=%d',(time.monotonic()-started)*1000,len(turns))
-        self.emit('snapshot',tid=tid,lastId=last.get('id'),turn=self.live,interrupted=last.get('status')=='interrupted',
+        self.emit('snapshot',tid=tid,**self.stream_state(tid,last),lastId=last.get('id'),turn=self.live,started=last.get('startedAt'),interrupted=last.get('status')=='interrupted',
                   messages=self.pack_events(self.pages[0]),rev=self.revision,timeline=self.inline,older=self.cursor,name=(th.get('name') or '')[:48])
         self.cards.snapshot(tid,last)
         logging.info('phone: history pages=%d firstPageBytes=%d',len(self.pages),sum(len(x.get('text','').encode()) for x in self.pages[0]))
@@ -333,7 +447,7 @@ class Remote:
             self.paged=msg.get('paged') is True
             self.inline=self.paged and msg.get('timeline') is True
             epoch=self.epoch
-            res=await self.rpc('thread/list',limit=40,archived=False)
+            res=await self.rpc('thread/list',limit=40,archived=False,currentAccountOnly=False)
             if epoch is not self.epoch:return
             rows=[dict(id=t['id'],title=(t.get('name') or t.get('preview') or '未命名对话')[:90]) for t in res['data']]
             self.rows=rows
@@ -357,6 +471,9 @@ class Remote:
         if op=='open':
             self.approvals.clear()
             self.flush()
+            if tid!=self.current:
+                self.retry=self.stream_failure=None
+                self.images.clear()
             self.live=self.cursor=self.user_turn=''
             self.compacting.clear()
             self.epoch=object()
@@ -407,6 +524,13 @@ class Remote:
             while self.phone is w:
                 await aio.sleep(5)
                 if self.phone is w:self.heartbeat()
+        # Slow image RPCs must not head-of-line block send/steer. Keep all other
+        # operations ordered. Never carry work over to a replacement phone or thread.
+        images=set()
+        async def read_image(msg,epoch):
+            try:
+                if self.phone is w and self.epoch is epoch:await self.handle(msg)
+            except Exception as exc:logging.info('image request: %s',type(exc).__name__)
         beat=aio.create_task(heartbeat())
         try:
             while self.phone is w:
@@ -418,14 +542,29 @@ class Remote:
                         self.unpair();self.emit('unpaired');await w.drain();break
                     if msg.get('op')=='catalog':self.z1=msg.get('codec')=='z1'
                     if msg.get('op')=='ack':
-                        if msg.get('kind') in ('catalog','threads','snapshot','older') and type(msg.get('ms')) is int:
+                        if msg.get('kind') in ('catalog','threads','snapshot','older','start','steer') and type(msg.get('ms')) is int:
                             logging.info('phone: rx ack %s elapsed=%d ms',msg['kind'],msg['ms'])
                         continue
+                    op=msg.get('op')
+                    if op=='image':
+                        if not isinstance(msg.get('key'),str) or len(msg['key'])>80:continue
+                        if len(images)>=(3 if msg.get('big') is True else 2):
+                            if msg.get('tid')==self.current and self.current in self.allowed:
+                                self.emit('image',tid=self.current,key=msg['key'],big=msg.get('big') is True,src='')
+                            continue
+                        job=aio.create_task(read_image(msg,self.epoch))
+                        images.add(job);job.add_done_callback(images.discard)
+                        continue
+                    started=time.monotonic()
                     await self.handle(msg)
+                    if op in ('start','steer'):
+                        logging.info('phone: handled %s elapsed=%d ms',op,(time.monotonic()-started)*1000)
                 except Exception as e:
                     logging.warning('phone request %s',type(e).__name__)
                     if self.phone is w:self.emit('error',text='操作未确认或状态已变化，请刷新核对。未自动重发。')
         finally:
             beat.cancel()
+            for job in images:job.cancel()
+            if images:await aio.gather(*images,return_exceptions=True)
             with contextlib.suppress(aio.CancelledError):await beat
             if self.phone is w:self.phone=None;self.clear()

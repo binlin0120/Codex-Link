@@ -26,7 +26,7 @@ if (!(Test-Path -LiteralPath $ks)) {
   keytool -genkeypair -keystore $ks -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug'
 }
 python mobile/build_android.py
-python -X utf8 -B acceptance/run.py prompts beta wheel reading 099 098 mobile 096 097 history 095 094 controls
+python -X utf8 -B acceptance/run.py prompts rc beta wheel reading 099 098 mobile 096 097 history 095 094 controls
 ```
 
 测试从 mobile/CodexLink.apk 读取实际页面。另有 `python -X utf8 -B acceptance/run.py server integrated`，依赖安装在本机的商店版 Codex，测试使用临时数据和模拟服务。请单独测试真机锁屏、切网、权限撤销、设备重启和真实升级。

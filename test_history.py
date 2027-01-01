@@ -35,9 +35,47 @@ async def exercise(root):
     try:local_preview(files[0],[root/'unrelated'],False)
     except ValueError:pass
     else:raise AssertionError('outside project')
+    # Structured tool screenshots outside the project are not arbitrary phone paths.
+    with tempfile.TemporaryDirectory(prefix='shots-') as tmp:
+        shot=Path(tmp).resolve()/'窗口 01.png'
+        def view(i):return dict(type='imageView',id=i,path=str(shot))
+        Image.new('RGB',(960,640),'red').save(shot)
+        expected=local_preview(shot,[root],False,viewed=True,both=True)
+        r.observe(r.up,False,dict(method='item/completed',params=dict(threadId='t',turnId='v',item=view('first'))))
+        first=log[-1]['viewed'][0];await r.warming[first]
+        Image.new('RGB',(960,640),'blue').save(shot)
+        second=r.user_event(view('second'),'v')['viewed'][0]
+        await r.handle(dict(op='image',tid='t',key=second));assert log[-1]['src']!=expected[0] and log[-1]['src']
+        n=len(log);await r.handle(dict(op='image',tid='other',key=second));assert len(log)==n
+        for big in (False,True):
+            await r.handle(dict(op='image',tid='t',key=first,big=big));assert log[-1]['src']==expected[int(big)]
+        unknown=r.user_event(view('gone'),'v')['viewed'][0]
+    await r.handle(dict(op='image',tid='t',key=second,big=True));assert log[-1]['src']
+    await r.handle(dict(op='image',tid='t',key=unknown));assert log[-1].get('reason')=='missing' and str(shot) not in str(log[-1])
+    logging.info('PASS live temp capture, same file overwritten and removed, both sizes, wrong thread, missing reason')
     known=[x['hash'] for x in snap['messages']+ev]
     await r.handle(dict(op='open',tid='t',known=known));assert all('ref' in x for x in log[-1]['messages'])
     await r.handle(dict(op='older',tid='t',cursor=r.cursor,rev=r.revision,known=known));assert all('ref' in x for x in log[-1]['messages'])
+    # Only referenced files follow a conversation outside its project.
+    with tempfile.TemporaryDirectory() as folder:
+        clip=Path(folder).resolve()/'远程 演示 (1).mp4';clip.write_bytes(b'video-test')
+        other=clip.with_name('other.mp4');other.write_bytes(b'not shared')
+        envelope=header.replace('test.png: D:/test.png\nImage attachment: true',f'{clip.name}: {clip.as_posix()}')
+        attached=user('video',envelope)
+        gen=dict(type='imageGeneration',status='completed',id='gen',result=base64.b64encode(files[0].read_bytes()).decode())
+        turn=dict(id='media',items=[attached,gen,bot('a',f'![播放](<{clip.as_posix()}>)')])
+        file,art,_=r.history([turn])
+        assert not file['text'] and file['attachments'][0]['name']==clip.name and art['generated']
+        assert str(clip.parent) not in str(file)
+        await r.handle(dict(op='image',tid='t',key=art['viewed'][0]));assert log[-1].get('src')
+        for link in [file['attachments'][0]['link'],clip.as_posix()]:
+            query=dict(op='document',tid='t',project='p',req=8,link=link)
+            await r.handle(query);assert log[-1].get('name')==clip.name,log[-1]
+            await r.handle(dict(query,revision=log[-1]['revision'],offset=0))
+            assert base64.b64decode(log[-1]['chunk'])==clip.read_bytes()
+        await r.handle(dict(query,link=other.as_posix()));assert log[-1].get('error')
+        await r.handle(dict(query,tid='other'));assert log[-1].get('error')
+    logging.info('PASS desktop attachments, generated image, outside link scope and chunk integrity')
     long='长消息'*9000;assert r.pages_for([dict(text=long),dict(text='回复')])[-1][0]['text']==long
     for op,kw in [('turn/started',dict(turn=dict(id='t3'))),('item/completed',dict(item=user('e','再继续'))),('item/started',dict(item=dict(type='contextCompaction',id='cc3'))),('item/completed',dict(item=dict(type='contextCompaction',id='cc3'))),('thread/compacted',{}),('item/agentMessage/delta',dict(itemId='f',delta='压缩完成后继续回答'))]:
         r.observe(r.up,False,dict(method=op,params=dict(threadId='t',turnId='t3',**kw)))
@@ -74,6 +112,8 @@ def main():
         page.screenshot(path=base/'acceptance/压缩与图像-模拟.png');assert not errors,errors
         page=browser.new_page(viewport={'width':895,'height':775});page.on('pageerror',lambda e:errors.append(str(e)));page.goto((base/'panel.html').resolve().as_uri())
         page.evaluate("""()=>render({online:true,phone:'TEST',pc:'工作室电脑',net:'已就绪',version:'Codex · 联测预览',duration:'00:15:23',state:'Windows · Codex 正在共享',action:'回到 Codex',running:true,note:'只允许已配对的手机查看和控制对话。',settings:[false,false,false,false],projects:[]})""")
+        assert page.locator('.winhead .row').first.inner_text().strip()=='Codex Link'
+        assert page.evaluate("""async()=>{const img=new Image();img.src=getComputedStyle(document.querySelector('.linkLogo')).backgroundImage.slice(5,-2);await img.decode();return img.naturalWidth===64}""")
         page.screenshot(path=base/'acceptance/共享工作台-模拟.png',full_page=True);assert not errors,errors;browser.close()
         logging.info('PASS imageView, compaction before later messages, grouped actions, attachment safety, cache, silent history and panel render')
 if __name__=='__main__':

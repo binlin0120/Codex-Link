@@ -98,7 +98,7 @@ def ui():
   data=base64.b64encode('# 标题\n- [x] 完成\n<script>bad()</script>'.encode()).decode();rx('document',tid='other',req=msg['req'],name='优化清单.md',data=data)
   assert '☑' in p.inner_text('article') and p.locator('article script').count()==0
   for action in ['saveDoc','shareDoc']:click('docMore');click(action);assert p.evaluate('native.at(-1)')==['优化清单.md',data,action=='shareDoc']
-  click('close');assert p.input_value('textarea')=='草稿内容';p.evaluate("$('.chat').scrollTop=280");click('drawer');click('settings');assert p.locator('.dock button').count()==4;p.evaluate("states.replyAlerts='blocked'");click('toggle:replyAlerts');assert '悬浮通知' in p.inner_text('.sheet');click('notifySettings');assert p.evaluate('native.at(-1)')==''
+  click('close');assert p.input_value('textarea')=='草稿内容';p.evaluate("$('.chat').scrollTop=280");click('drawer');click('settings');assert p.locator('.dock button').count()==4;p.evaluate("states.replyAlerts='blocked'");click('notices');click('toggle:replyAlerts');assert '悬浮通知' in p.inner_text('.sheet');click('notifySettings');assert p.evaluate('native.at(-1)')==''
   p.evaluate("states.replyAlerts='ok';states.approvalAlerts='channel';linkSetting('',false)");assert '分类已关闭' in p.inner_text('.sheet');click('close');click('list');snap();assert p.input_value('textarea')=='草稿内容' and abs(p.evaluate("$('.chat').scrollTop")-280)<3
   logging.info('PASS touch swipe, stable selection, preview, two native export calls, navigation, reading position and notification guide')
   def choose(kind,count):

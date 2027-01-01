@@ -1,4 +1,4 @@
-package dev.codex.linkprobe;
+package io.github.binlin0120.codexlink;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;

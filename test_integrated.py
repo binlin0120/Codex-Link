@@ -46,6 +46,8 @@ async def check(home,page):
  try:
   await r.rpc('initialize',clientInfo=dict(name='link_fixture',version='0.9'),capabilities=dict(experimentalApi=True));await w.send('{"method":"initialized"}')
   assert (await r.rpc('config/read'))['config']['model_provider']=='localprobe'
+  assert await r.quota_snapshot()=={'unavailable':True,'reason':'external'}
+  logging.info('PASS custom Responses provider classified without subscription lookup')
   async def pump():
    while True:
     item=await queue09.get();frame=base64.b64encode(json.dumps([item]).encode()).decode();await page.evaluate('s=>receive(s)',frame)
@@ -91,7 +93,7 @@ async def check(home,page):
    assert next(x for x in events if x['op']=='sent')['reported']=='read', 'unchanged sandbox not reported'
    logging.info('PASS confirmed read-only across consecutive turns without an extra settings event')
    await page.locator('.bubble').nth(1).wait_for();assert '仅测试界面' in await page.locator('.bubble').first.inner_text()
-   await click('moremenu');await click('rename');await page.locator('#renameText').fill('已改名 095');await click('saveName')
+   await click('moremenu');await click('threadTools');await click('rename');await page.locator('#renameText').fill('已改名 095');await click('saveName')
    await page.wait_for_function("()=>!pending && thread().title==='已改名 095'")
    assert (await r.rpc('thread/read',threadId=r.current,includeTurns=False))['thread']['name']=='已改名 095'
    logging.info('PASS rename persisted by disposable app server')
@@ -161,8 +163,8 @@ async def check(home,page):
    await asyncio.sleep(.6)
    assert not failures and not js_errors and any(x['op']=='user' and 'CHANGE_731' in x.get('text','') and x.get('images') for x in events),[e['op'] for e in events]
    logging.info('PASS running turn accepts image and video attachment path via steer')
-   await click('moremenu');await click('archive');await page.wait_for_function('()=>!pending&&!tid');await click('undo');await page.wait_for_function('()=>!pending&&rows.length===1')
-   await page.evaluate('openThread(rows[0])');await page.wait_for_function('()=>ready&&!loading');await click('moremenu');await click('archive');await page.wait_for_function('()=>!pending&&!tid')
+   await click('moremenu');await click('threadTools');await click('archive');await page.wait_for_function('()=>!pending&&!tid');await click('undo');await page.wait_for_function('()=>!pending&&rows.length===1')
+   await page.evaluate('openThread(rows[0])');await page.wait_for_function('()=>ready&&!loading');await click('moremenu');await click('threadTools');await click('archive');await page.wait_for_function('()=>!pending&&!tid')
    await page.evaluate('go("settings")');await click('archives');await click('archived:0');await click('prepareDelete');await click('deleteNow');await page.wait_for_function('()=>!pending&&!archived.length')
    assert not (await r.rpc('thread/list',archived=True,includedThreadIds=[initial]))['data'] and not failures and not js_errors
    logging.info('PASS isolated archive, undo, archive list, confirmed delete')

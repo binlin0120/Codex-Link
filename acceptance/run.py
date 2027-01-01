@@ -9,7 +9,7 @@ def step(tag,cmd,cwd='.'):
 def py(tag):return step('test_'+tag,[sys.executable,'-X','utf8','-B','test_'+tag+'.py'])
 try:
  with cf.ThreadPoolExecutor(3) as pool:
-  targets=sys.argv[1:] or ['apk','exe','prompts','beta','wheel','reading','099','098','097','096','095','094','controls','server','mobile','history','integrated']
+  targets=sys.argv[1:] or ['apk','exe','prompts','rc','beta','wheel','reading','099','098','097','096','095','094','controls','server','mobile','history','integrated']
   jobs=[]
   if 'exe' in targets:
    jobs.append(pool.submit(step,'exe',[sys.executable,'-m','PyInstaller','--noconfirm','CodexLink.spec']))

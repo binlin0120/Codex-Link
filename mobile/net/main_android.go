@@ -34,6 +34,7 @@ var once sync.Once
 
 var mu sync.Mutex
 var current net.Conn
+var outgoing *outbox
 var stopNet context.CancelFunc
 var queue [][]byte
 var queuedBytes int
@@ -44,8 +45,8 @@ var checking atomic.Bool
 // A route callback is a hint, not a transport error. Let the overlay roam first.
 // Only discard the same stale socket after another heartbeat interval without data.
 //
-//export Java_dev_codex_linkprobe_Probe_checkLink
-func Java_dev_codex_linkprobe_Probe_checkLink(e *C.JNIEnv, o C.jobject) {
+//export Java_io_github_binlin0120_codexlink_Probe_checkLink
+func Java_io_github_binlin0120_codexlink_Probe_checkLink(e *C.JNIEnv, o C.jobject) {
 	mu.Lock()
 	c := current
 	mu.Unlock()
@@ -75,8 +76,8 @@ func Java_dev_codex_linkprobe_Probe_checkLink(e *C.JNIEnv, o C.jobject) {
 // WebView activities may be recreated long after the process has joined.
 var nodeEvent, networkEvent, sessionEvent []byte
 
-//export Java_dev_codex_linkprobe_Probe_attach
-func Java_dev_codex_linkprobe_Probe_attach(e *C.JNIEnv, o C.jobject) {
+//export Java_io_github_binlin0120_codexlink_Probe_attach
+func Java_io_github_binlin0120_codexlink_Probe_attach(e *C.JNIEnv, o C.jobject) {
 	mu.Lock()
 	defer mu.Unlock()
 	// A fresh UI requests its own list. Never replay old text or operations.
@@ -181,25 +182,9 @@ func (r *progressReader) sample(done <-chan struct{}) {
 		}
 	}
 }
-func keepalive(c net.Conn, done <-chan struct{}) {
-	tick := time.NewTicker(5 * time.Second)
-	defer tick.Stop()
-	for {
-		select {
-		case <-done:
-			return
-		case <-tick.C:
-			c.SetWriteDeadline(time.Now().Add(4 * time.Second))
-			if _, err := c.Write([]byte("{\"op\":\"pong\"}\n")); err != nil {
-				c.Close()
-				return
-			}
-		}
-	}
-}
 
-//export Java_dev_codex_linkprobe_Probe_reconnect
-func Java_dev_codex_linkprobe_Probe_reconnect(e *C.JNIEnv, o C.jobject) {
+//export Java_io_github_binlin0120_codexlink_Probe_reconnect
+func Java_io_github_binlin0120_codexlink_Probe_reconnect(e *C.JNIEnv, o C.jobject) {
 	mu.Lock()
 	c := current
 	if stopNet != nil {
@@ -213,8 +198,8 @@ func Java_dev_codex_linkprobe_Probe_reconnect(e *C.JNIEnv, o C.jobject) {
 
 // Drop a stalled read without tearing down the authenticated network node.
 //
-//export Java_dev_codex_linkprobe_Probe_redial
-func Java_dev_codex_linkprobe_Probe_redial(e *C.JNIEnv, o C.jobject) {
+//export Java_io_github_binlin0120_codexlink_Probe_redial
+func Java_io_github_binlin0120_codexlink_Probe_redial(e *C.JNIEnv, o C.jobject) {
 	mu.Lock()
 	c := current
 	mu.Unlock()
@@ -312,6 +297,8 @@ func run(ctx context.Context, srv *tsnet.Server, user string) {
 					return
 				}
 				current = c
+				writer := newOutbox(c)
+				outgoing = writer
 				lastData.Store(time.Now().UnixMilli())
 				mu.Unlock()
 				os.WriteFile(filepath.Join(dir, "candidate"), []byte(p.ID), 0600)
@@ -339,7 +326,7 @@ func run(ctx context.Context, srv *tsnet.Server, user string) {
 					}
 				}()
 				done := make(chan struct{})
-				go keepalive(c, done)
+				go writer.run()
 				reader := &progressReader{Conn: c}
 				go reader.sample(done)
 				s := bufio.NewScanner(reader)
@@ -354,10 +341,7 @@ func run(ctx context.Context, srv *tsnet.Server, user string) {
 						failures = 0
 					}
 					if bytes.Equal(s.Bytes(), []byte(`{"op": "ping"}`)) || bytes.Equal(s.Bytes(), []byte(`{"op":"ping"}`)) {
-						c.SetWriteDeadline(time.Now().Add(5 * time.Second))
-						if _, err := c.Write([]byte("{\"op\":\"pong\"}\n")); err != nil {
-							break
-						}
+						writer.enqueue(pong)
 						continue
 					}
 
@@ -377,9 +361,10 @@ func run(ctx context.Context, srv *tsnet.Server, user string) {
 				close(done)
 				mu.Lock()
 				current = nil
+				outgoing = nil
 				sessionEvent = nil
 				mu.Unlock()
-				c.Close()
+				writer.stop()
 				note("lost")
 				if ctx.Err() != nil {
 					return
@@ -404,8 +389,8 @@ func run(ctx context.Context, srv *tsnet.Server, user string) {
 	}
 }
 
-//export Java_dev_codex_linkprobe_Probe_boot
-func Java_dev_codex_linkprobe_Probe_boot(e *C.JNIEnv, o C.jobject, dir C.jstring) {
+//export Java_io_github_binlin0120_codexlink_Probe_boot
+func Java_io_github_binlin0120_codexlink_Probe_boot(e *C.JNIEnv, o C.jobject, dir C.jstring) {
 	p := C.tostr(e, dir)
 	defer C.free(unsafe.Pointer(p))
 	once.Do(func() {
@@ -431,8 +416,8 @@ func Java_dev_codex_linkprobe_Probe_boot(e *C.JNIEnv, o C.jobject, dir C.jstring
 	})
 }
 
-//export Java_dev_codex_linkprobe_Probe_poll
-func Java_dev_codex_linkprobe_Probe_poll(e *C.JNIEnv, o C.jobject) C.jstring {
+//export Java_io_github_binlin0120_codexlink_Probe_poll
+func Java_io_github_binlin0120_codexlink_Probe_poll(e *C.JNIEnv, o C.jobject) C.jstring {
 	mu.Lock()
 	defer mu.Unlock()
 	if len(queue) == 0 {
@@ -453,8 +438,8 @@ func Java_dev_codex_linkprobe_Probe_poll(e *C.JNIEnv, o C.jobject) C.jstring {
 	return C.js(e, p)
 }
 
-//export Java_dev_codex_linkprobe_Probe_send
-func Java_dev_codex_linkprobe_Probe_send(e *C.JNIEnv, o C.jobject, b C.jstring) {
+//export Java_io_github_binlin0120_codexlink_Probe_send
+func Java_io_github_binlin0120_codexlink_Probe_send(e *C.JNIEnv, o C.jobject, b C.jstring) {
 	ptr := C.tostr(e, b)
 	defer C.free(unsafe.Pointer(ptr))
 	val, err := base64.StdEncoding.DecodeString(C.GoString(ptr))
@@ -462,13 +447,10 @@ func Java_dev_codex_linkprobe_Probe_send(e *C.JNIEnv, o C.jobject, b C.jstring) 
 		return
 	}
 	mu.Lock()
-	c := current
+	writer := outgoing
 	mu.Unlock()
-	if c != nil {
-		c.SetWriteDeadline(time.Now().Add(5 * time.Second))
-		if _, e := c.Write(append(val, '\n')); e != nil {
-			c.Close()
-		}
+	if writer != nil {
+		writer.enqueue(append(val, '\n'))
 	}
 }
 

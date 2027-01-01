@@ -8,7 +8,7 @@ MAX=128<<20
 def preview(data,big=False):
     if not isinstance(data,str) or not data.startswith('data:image/') or len(data)>32<<20:raise ValueError()
     raw=base64.b64decode(data.split(',',1)[1],validate=True)
-    with Image.open(io.BytesIO(raw),formats=['JPEG','PNG','WEBP','GIF']) as im:
+    with Image.open(io.BytesIO(raw),formats=['JPEG','PNG','WEBP','GIF','BMP']) as im:
         if im.width*im.height>32000000:raise ValueError()
         size=1600 if big else 360
         im.thumbnail((size,size))
@@ -95,6 +95,9 @@ class Inbox:
 def wechat_image(path):
     return bool(re.fullmatch(r'[a-z]:/xwechat_files/[\w-]+/temp/RWTemp/\d{4}-\d{2}/[a-f0-9]{32}/[a-f0-9]{32}\.(?:jpg|jpeg|png|webp|gif)',path.as_posix(),re.I))
 
+class PreviewOutsideScope(ValueError):
+    """Structured path is not a shared image; never send a local path to the phone."""
+
 def local_preview(filename,roots,big,viewed=False,attached=False,both=False):
     # Only server-issued imageView / structured localImage paths. Never read chat text.
     def normalize(v):
@@ -102,20 +105,23 @@ def local_preview(filename,roots,big,viewed=False,attached=False,both=False):
         return Path(s[4:] if s.startswith('\\\\?\\') else s)
     path=normalize(filename)
     if not path.is_absolute() or not re.fullmatch('[a-zA-Z]:',path.drive) or ':' in str(path)[2:] or '..' in path.parts:raise ValueError()
-    if path.suffix.lower() not in ('.jpg','.png','.webp','.jpeg','.gif'):raise ValueError()
+    if path.suffix.lower() not in ('.jpg','.png','.webp','.jpeg','.gif','.bmp','.jfif'):raise ValueError()
     tmp=Path(tempfile.gettempdir())
     allowed=[tmp/'cxl-design-render',*(normalize(r) for r in roots)]
-    if viewed and path.parent==tmp and re.fullmatch(r'cxl-home-[a-zA-Z0-9_-]+\.png',path.name):allowed.append(tmp)
+    # These flags come from the desktop item type, never from a phone request.
+    # A recorded imageView grants just that one local image, not its directory.
+    # A structured localImage grants the same single-image access as imageView.
+    if attached:allowed.append(tmp)
     if path.parent==tmp and path.name.startswith('codex-clipboard-'):allowed.append(tmp)
-    # Only userMessage.content.localImage supplied by the paired desktop. The
-    # phone never supplies a path, and chat text / imageView cannot opt in.
-    if attached and not viewed and wechat_image(path):
-        if any(p.is_junction() or p.is_symlink() for p in path.parents):raise ValueError()
-        allowed.append(path.parent)
-    if not any(path.is_relative_to(root) and root!=Path(root.anchor) for root in allowed):raise ValueError()
+    if attached and wechat_image(path):allowed.append(path.parent)
+    if not viewed and not attached and not any(path.is_relative_to(root) and root!=Path(root.anchor) for root in allowed):
+        raise PreviewOutsideScope()
     if os.name=='nt':
         import ctypes
-        if ctypes.windll.kernel32.GetDriveTypeW(str(path.anchor))!=3:raise ValueError()
+        if ctypes.windll.kernel32.GetDriveTypeW(str(path.anchor))!=3:raise PreviewOutsideScope()
+        for parent in reversed(path.parents):
+            if parent.is_junction() or parent.is_symlink():raise PreviewOutsideScope()
+    if path.is_symlink():raise PreviewOutsideScope()
     if path.resolve(strict=True)!=path or not path.is_file() or path.stat().st_nlink!=1:raise ValueError()
     original=path.stat()
     with path.open('rb') as f:
@@ -126,3 +132,48 @@ def local_preview(filename,roots,big,viewed=False,attached=False,both=False):
     data='data:image/png;base64,'+base64.b64encode(raw).decode()
     if both:return preview(data,False),preview(data,True)
     return preview(data,big)
+
+
+# Restart journal lives in the companion data directory, never in a project.
+class TransferJournal:
+    def __init__(self,directory,owner):
+        self.directory=directory;self.owner=owner
+
+    def record(self,key):
+        if not isinstance(key,str) or not re.fullmatch('[a-f0-9]{16,40}',key):raise ValueError()
+        return self.directory/(key+'.json')
+
+    def begin(self,box,scope):
+        import json,time
+        if not box.resumable:return
+        self.directory.mkdir(exist_ok=True,parents=True)
+        path=self.record(box.key);st=os.fstat(box.pending.fileno())
+        data=dict(owner=self.owner(),scope=scope,token=box.token,size=box.size,name=box.name,
+                  root=str(box.root),dev=st.st_dev,ino=st.st_ino,until=time.time()+1800)
+        tmp=path.with_suffix('.'+secrets.token_hex(5)+'.tmp')
+        with tmp.open('x',encoding='utf8') as f:json.dump(data,f)
+        tmp.replace(path)
+
+    def forget(self,key):
+        try:self.record(key).unlink(missing_ok=True)
+        except (ValueError,OSError):pass
+
+    def recover(self,m,scope,root):
+        import json,time
+        key=m.get('key');path=self.record(key)
+        if not path.is_file():return None
+        try:
+            data=json.loads(path.read_text('utf8'));token=data['token'];name=data['name'];size=data['size']
+            if (not data['owner'] or self.owner()!=data['owner'] or list(scope)!=data['scope'] or data['until']<time.time()
+                or data['root']!=str(root) or not re.fullmatch('[a-f0-9]{32}',token) or type(size)!=int or not 0<size<=MAX
+                or name!=m.get('name') or size!=m.get('size') or not name or len(name)>100 or name.strip()!=name
+                or name.endswith('.') or re.search(r'[<>:"/\\|?*\x00-\x1f]',name)):return None
+            part=root/(token+'.part');st=part.lstat()
+            if not st.st_ino or (st.st_dev,st.st_ino)!=(data['dev'],data['ino']) or part.resolve()!=part or st.st_nlink!=1 or not 0<st.st_size<=size:return None
+            crc=0
+            with part.open('rb') as f:
+                if not os.path.samestat(st,os.fstat(f.fileno())):return None
+                for block in iter(lambda:f.read(1024*1024),b''):crc=zlib.crc32(block,crc)
+            dest=root/((token if os.path.isreserved(name) or name.startswith('.') else token[:8])+'_'+name)
+            return key,name,size,token,dest,st.st_size,crc,part,st
+        except (ValueError,OSError,KeyError,TypeError):return None

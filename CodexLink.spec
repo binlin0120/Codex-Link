@@ -3,7 +3,7 @@ from pathlib import Path
 import json
 from PyInstaller.utils.win32.versioninfo import (VSVersionInfo, FixedFileInfo, StringFileInfo, StringTable, StringStruct, VarFileInfo, VarStruct)
 display = json.loads(Path("release-config.json").read_text("utf8"))["version"]
-numbers = tuple(map(int,display.split("-")[0].split("."))) + (int(display.split(".")[-1]) if "-" in display else 0,)
+numbers = tuple(map(int,display.split("-")[0].split("."))) + ((1000 if "-rc." in display else 0)+int(display.split(".")[-1]) if "-" in display else 2000,)
 info = VSVersionInfo(
     ffi=FixedFileInfo(filevers=numbers, prodvers=numbers, mask=63, flags=2 if "-" in display else 0, OS=0x40004, fileType=1, subtype=0, date=(0,0)),
     kids=[StringFileInfo([StringTable("080404B0", [

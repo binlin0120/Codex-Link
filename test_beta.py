@@ -15,7 +15,7 @@ class Cases(unittest.TestCase):
  def test_signed(self):
   b=lambda s:base64.b64encode(s).decode()
   priv=rsa.generate_private_key(public_exponent=65537,key_size=2048)
-  cfg=dict(repo='sample/local',protocol=9,version='1.0.0-beta.4',key=b(priv.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)))
+  cfg=dict(repo='sample/local',protocol=9,version='1.0.0-rc.8',key=b(priv.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)))
   payload=b'local sample'
   m=dict(version='1.0.0',repo=cfg['repo'],notes='升级测试',minProtocol=9,windows=dict(size=len(payload),sha256=b(hashlib.sha256(payload).digest())))
   def envelope():
@@ -101,19 +101,27 @@ class Cases(unittest.TestCase):
      if width==390:p.screenshot(path='acceptance/beta-'+name+'.png')
     def rx(op,**data):p.evaluate('s=>handle(s)',dict(op=op,**data))
     def load():
-     rx('status',ready=True,version=9,computer='本地测试电脑',label='共享中',extras=True,companion='1.0.0-beta.4',cacheScope='a',documentLinks=True,documentParts=True)
+     rx('status',ready=True,version=9,computer='本地测试电脑',label='共享中',extras=True,companion='1.0.0',cacheScope='a',documentLinks=True,documentParts=True)
      rx('catalog',projects=[dict(id='p',name='示例项目',paths=['D:/Demo'])],models=[],roots=[])
      rx('threads',scope='',rows=[dict(id='t',title='整理项目文档',project='p',active=False)],more=False)
     hit('guideStart');shot('first');hit('close');load();hit('dash');hit('settings')
+    self.assertLessEqual(p.locator('.settingsHome button').count(),9)
+    hit('defaults');hit('project');hit('start:0')
+    self.assertTrue(p.evaluate("modal==='defaults'&&view==='settings'"))
+    hit('close')
     for x in ['reading','notices','storage','peers','about']:
      hit(x)
-     if x=='reading':hit('textSize:18');hit('pref:reopen')
+     if x=='reading':
+      hit('textSize:18');hit('pref:reopen');hit('appearance:dark')
+      self.assertTrue(p.evaluate("night&&!screenOptions.autoTheme&&screenOptions.size===18"))
+      hit('appearance:auto');self.assertTrue(p.evaluate("screenOptions.autoTheme"))
      if x=='notices':hit('pref:quiet')
      shot(x);hit('close')
     hit('home');hit('open:0') if p.locator('[data-a="open:0"]').count() else p.locator('.resume').first.tap()
     def snap():rx('snapshot',tid='t',messages=[dict(text="### 修改摘要\n修复网络恢复问题\n\n"+chr(96)*3+"python\ndef ok():\n    return True\n"+chr(96)*3)])
     snap();p.locator('.compose textarea').fill('草稿内容');p.evaluate("saveState()")
-    hit('moremenu');hit('find');p.fill('#findText','网络');hit('goMatch:0')
+    hit('plus');self.assertEqual(p.locator('.sheet button[data-a^=upload]').count(),3);self.assertFalse(p.locator('.sheet [data-a=new]').count());shot('attach');hit('close')
+    hit('moremenu');self.assertFalse(p.locator('.sheet [data-a=prepareDelete]').count());shot('more');hit('find');p.fill('#findText','网络');hit('goMatch:0')
     hit('moremenu');hit('openTree');rx('tree',tid='t',rel='',page=0,items=[dict(folder=True,name='文档'),dict(name='更新说明.md',link='D:/demo/a.md',folder=False)]);shot('files');hit('close')
     rx('changes',tid='t',rows=[dict(path='src/main.py',diff='-old\n+new\n',ref='id',length=40,available=40)])
     hit('file:0');hit('diffMore');rx('diffPage',tid='t',ref='id',offset=10,text='+result = 42');assert 'result' in p.inner_text('.sheet');shot('diff');hit('close')

@@ -52,7 +52,7 @@ jobs:
       - name: Offline fixtures
         run: |
           $env:TEMP = $env:TMP = New-Item -ItemType Directory -Path "$PWD/acceptance/temp" -Force | Select-Object -ExpandProperty FullName
-          python -X utf8 -B acceptance/run.py prompts beta wheel reading 099 098 mobile 096 097 history 095 094 controls
+          python -X utf8 -B acceptance/run.py prompts rc beta wheel reading 099 098 mobile 096 097 history 095 094 controls
       - name: Report failed checks
         if: failure()
         run: Get-ChildItem acceptance/test_*.log | ForEach-Object { Get-Content $_.FullName -Tail 30 }

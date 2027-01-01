@@ -35,7 +35,7 @@ def folder_page(root,rel,page):
 
 class Extras:
     def reset_extra(self):
-        self.diffs={};self.browsed=set();self.external={};self.lookup_task=None
+        self.diffs={};self.browsed=set();self.lookup_task=None
     def changes_for(self,tid,changes):
         batch=[];total=0
         for c in changes[:300]:
@@ -48,6 +48,26 @@ class Extras:
             if len(batch)==20:self.emit('changes',tid=tid,rows=batch);batch=[]
         if batch:self.emit('changes',tid=tid,rows=batch)
         if len(changes)>300:self.emit('info',text='本次变更多于 300 个文件，请到电脑查看其余部分。')
+    async def native_lookup(self,q,req,session,offset):
+        # Keep opaque server cursors on the PC. Never treat a phone-supplied ID as an allowed thread.
+        try:
+            args=dict(searchTerm=q,limit=30,archived=False,currentAccountOnly=False,sortKey='recency_at')
+            if offset:
+                prev=getattr(self,'search_page',None)
+                if not prev or prev[:3]!=(session,q,offset) or not prev[3]:raise ValueError()
+                args['cursor']=prev[3]
+            result=await self.rpc('thread/search',**args)
+            if self.session is not session or self.lookup_task is not aio.current_task():return
+            hits=[]
+            for x in result['data']:
+                t=x['thread'];row=self.rows_by_id.get(t['id']) or self.row(t)
+                hits.append(dict(id=row['id'],row=row,snippet=x['snippet'][:320]))
+            self.rows=list(self.rows_by_id.values())
+            self.search_page=(session,q,offset+len(hits),result.get('nextCursor'))
+            self.emit('searchRows',req=req,hits=hits,checked=len(hits),done=True,native=True,more=bool(hits and result.get('nextCursor')))
+        except Exception:
+            if self.session is session:self.emit('searchRows',req=req,hits=[],checked=0,done=True,native=True,failed=True)
+
     async def body_lookup(self,q,req,session,ids):
         hits=[];count=0;partial=0
         try:
@@ -79,6 +99,8 @@ class Extras:
             if op=='stopSearch':return
             q=m.get('q');req=m.get('req');offset=m.get('offset',0)
             if not isinstance(q,str) or not 1<=len(q.strip())<=80 or type(req)!=int or type(offset)!=int or offset<0:return
+            if m.get('native') is True:
+                self.lookup_task=aio.create_task(self.native_lookup(q.strip(),req,session,offset));return
             ids=list(self.rows_by_id)[offset:offset+30]
             self.lookup_task=aio.create_task(self.body_lookup(q.strip(),req,session,ids));return
         if op=='diffPage':
@@ -98,18 +120,3 @@ class Extras:
                 self.emit('tree',tid=tid,**result)
             except (ValueError,Notice,OSError) as e:self.emit('tree',tid=tid,error=str(e) if isinstance(e,Notice) else '无法列出该目录，请核对当前项目。')
             return
-        if op=='allowDocument':
-            target=m.get('link')
-            try:
-                if not tid or not isinstance(target,str) or (tid,target) not in self.document_refs or tid!=self.current:raise ValueError()
-                scope=self.scope_of(m)
-                path=Path(unquote(re.sub(r'^[\s\u200b-\u200f\ufeff]*/?','',target)))
-                if not re.fullmatch(r'[a-zA-Z]:[\\/][^:\x00-\x1f<>|?*"]+',str(path)) or '..' in path.parts or not visible(path):raise ValueError()
-                if any(not visible(p) for p in path.parents if p!=p.parent):raise ValueError()
-                ask=getattr(self,'allow_file',None)
-                if not ask or not await aio.to_thread(ask,str(path)):raise ValueError()
-                if self.session is not session or scope!=self.scope_of(m):return
-                result=await aio.to_thread(documents098.read_document,path.parent,target)
-                self.external[(tid,target)]=(time.monotonic()+300,path.parent,result['revision'])
-                if self.session is session:self.emit('document',tid=tid,req=m['req'],**result)
-            except (ValueError,OSError,Notice):self.emit('document',tid=tid,req=m.get('req'),error='电脑未批准或文件不符合读取条件。')

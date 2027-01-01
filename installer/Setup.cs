@@ -9,12 +9,12 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("林琛")]
 [assembly: AssemblyProduct("Codex Link")]
 [assembly: AssemblyTitle("Codex Link 安装器")]
-[assembly: AssemblyFileVersion("1.0.0.4")]
-[assembly: AssemblyInformationalVersion("1.0.0-beta.4")]
+[assembly: AssemblyFileVersion("1.0.0.2000")]
+[assembly: AssemblyInformationalVersion("1.0.0")]
 class Setup {
  const string key=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexLink";
  const string run=@"Software\Microsoft\Windows\CurrentVersion\Run";
- const string version="1.0.0-beta.4";
+ const string version="1.0.0";
  static string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","CodexLink");
  static string exe=Path.Combine(root,"CodexLink.exe"),setup=Path.Combine(root,"CodexLink-Setup.exe");
  static string menu=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Codex Link.lnk");
@@ -36,7 +36,7 @@ class Setup {
   if(existed&&File.Exists(path+".previous"))File.Replace(path+".previous",path,null);
   else if(!existed&&File.Exists(path))File.Delete(path);
  }
- static void install(string dir,bool test){
+ static void install(string dir,bool test,bool simulateFailure=false){
   Directory.CreateDirectory(dir);
   if((File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0)throw new IOException("安装目录不能是链接。");
   string stage=Path.Combine(dir,Guid.NewGuid().ToString("N")+".exe"),helper=stage+".setup";
@@ -45,6 +45,7 @@ class Setup {
   try{
    unpack(stage);File.Copy(me,helper);
    place(stage,app);appPlaced=true;place(helper,installer);setupPlaced=true;
+   if(test&&simulateFailure)throw new InvalidDataException("rollback-test");
    if(test)return;
    var probe=Process.Start(new ProcessStartInfo(app,"--check-build"){UseShellExecute=false,CreateNoWindow=true});
    if(!probe.WaitForExit(40000)||probe.ExitCode!=0)throw new Exception("自检失败，已尝试恢复旧版本。");
@@ -69,7 +70,14 @@ class Setup {
   try{
    if(test){
     string temp=Path.Combine(Path.GetTempPath(),"CodexLinkQA-"+Guid.NewGuid().ToString("N"));
-    try{install(temp,true);install(temp,true);return 0;}
+    try{
+     install(temp,true);install(temp,true);
+     string old=Path.Combine(temp,"CodexLink.exe"),helper=Path.Combine(temp,"CodexLink-Setup.exe");
+     File.WriteAllText(old,"prior-app");File.WriteAllText(helper,"prior-setup");
+     try{install(temp,true,true);return 3;}catch(InvalidDataException e){if(e.Message!="rollback-test")throw;}
+     if(File.ReadAllText(old)!="prior-app"||File.ReadAllText(helper)!="prior-setup")return 4;
+     install(temp,true);return 0;
+    }
     finally{foreach(string name in new[]{"CodexLink.exe","CodexLink-Setup.exe"}){File.Delete(Path.Combine(temp,name));File.Delete(Path.Combine(temp,name+".previous"));}if(Directory.Exists(temp))Directory.Delete(temp);}
    }
    bool update=args.Length==2&&args[0]=="--update";

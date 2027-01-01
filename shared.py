@@ -118,7 +118,7 @@ class Session:
             raise RuntimeError('服务连接中断。')
         try:
             async with aio.timeout(15):
-                info=await request(1,'initialize',dict(clientInfo=dict(name='codex_link',version='1.0.0-beta.4'),capabilities=dict(experimentalApi=True)))
+                info=await request(1,'initialize',dict(clientInfo=dict(name='codex_link',version='1.0.0'),capabilities=dict(experimentalApi=True)))
                 if Path(info['codexHome']).resolve()!=self.home:raise RuntimeError('会话目录与预期不一致，已停止。')
                 await w.send(json.dumps(dict(method='initialized')))
                 diag=await request(2,'server/diagnostics',{})
@@ -126,6 +126,10 @@ class Session:
                 logging.info('Local controller verified server=%s',self.server.pid)
                 projects=await request(3,'project/list',{})
                 logging.info('Original project count=%d',len(projects['data']))
+                if not isinstance(projects.get('data'),list):raise RuntimeError('原版 Codex 项目协议不兼容。')
+                for method,params in [('thread/list',dict(limit=1,currentAccountOnly=False,modelProviders=[],archived=False,sortKey='recency_at')),('model/list',dict(limit=1))]:
+                    page=await request(4 if method=='thread/list' else 5,method,params)
+                    if not isinstance(page.get('data'),list):raise RuntimeError('当前 Codex 不支持所需的会话或模型接口，请检查版本。')
         finally:await w.close()
 
     async def relay(self,client):
@@ -238,6 +242,18 @@ class Runtime:
         self.trust_epoch=0;self.revoke_failed=False
         self.remote.mobile_enabled=self.trusted_now
         self.remote.trust_epoch=lambda:self.trust_epoch
+        from transfers import TransferJournal
+        def scope_key():
+            with self.trust_lock:
+                if not self.phone_id or self.forget.is_set() or self.revoke_failed:return ''
+                return hashlib.sha256((self.phone_id+':'+str(self.pin.stat().st_mtime_ns)).encode()).hexdigest()
+        self.remote.journal=TransferJournal(DATA/'partial-uploads',scope_key)
+        from relay_balance import RelayBalance
+        def balance_owner():
+            phone=self.phone_id
+            if not phone or self.forget.is_set() or self.revoke_failed:return ''
+            return hashlib.sha256(phone.encode()).hexdigest()
+        self.remote.relay=RelayBalance(DATA/'relay-balance.dpapi',balance_owner)
         self.waiter=None
 
     @property
@@ -282,6 +298,8 @@ class Runtime:
                 self.rejected.add(json.loads(self.pin.read_text('utf8'))['id'])
                 self.pin.unlink()
             self.phone_id=None;self.forget.set();self.revoke_failed=False
+            try:self.remote.relay.clear()
+            except OSError:logging.warning('Could not remove local balance settings')
 
     async def confirm_access(self,label,text):
         # Do not depend on a visible WebView or its JS polling timer.
@@ -328,7 +346,8 @@ class Runtime:
             with self.trust_lock:
                 if self.forget.is_set() or device in self.rejected:return
                 self.phoneName=name;self.phone_id=device
-            self.events.put(('phone',name))
+            # The minimized WebView may not drain its queue until much later.
+            self.events.put(('phone',name,time.strftime('%m-%d %H:%M'),time.monotonic()))
             logging.info('Trusted phone connected %s',name)
             await self.remote.serve(r,w)
         except Exception as e:logging.info('Phone disconnected: %s',type(e).__name__)
@@ -371,6 +390,9 @@ class Runtime:
         retry=0;delay=2;previous_trust=False
         try:
             while not self.stop.is_set():
+                if self.remote.relay.changed.is_set():
+                    self.remote.relay.changed.clear();self.remote.reset_quota()
+                    if self.remote.catalogued:self.remote.emit('quotaReset')
                 if self.pause.is_set():
                     self.pause.clear();self.suspended=True
                     if self.remote.phone:self.remote.phone.close()

@@ -54,6 +54,24 @@ def owner(hwnd):
     U.GetWindowThreadProcessId(hwnd,ct.byref(p))
     return p.value
 
+def companion_window(title):
+    # A Windows tab proxy may have the same caption as the hidden tray window.
+    matches=[]
+    @ENUM
+    def visit(hwnd,_):
+        cls=ct.create_unicode_buffer(128)
+        U.GetClassNameW(hwnd,cls,len(cls))
+        if not cls.value.startswith('WindowsForms10.Window.'):return True
+        text=ct.create_unicode_buffer(260)
+        U.GetWindowTextW(wt.HWND(hwnd),text,len(text))
+        if text.value==title:
+            try:
+                if psutil.Process(owner(hwnd)).name().casefold()=='codexlink.exe':matches.append(hwnd)
+            except (psutil.NoSuchProcess,psutil.AccessDenied):pass
+        return True
+    U.EnumWindows(visit,0)
+    return matches[0] if len(matches)==1 else None
+
 def front(hwnd):
     if not hwnd:return False
     if U.IsIconic(hwnd):U.ShowWindow(hwnd,9)

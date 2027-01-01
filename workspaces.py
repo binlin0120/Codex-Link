@@ -5,7 +5,7 @@ from pathlib import Path
 from transfers import Inbox
 from remote import Remote
 from directories import Browser
-import json
+import json,hashlib
 from activity_cards import command_text,display_user
 
 from controls095 import Controls,Notice,key
@@ -46,29 +46,34 @@ def decisions(params):
 
 
 from extras import Extras
-class WorkspaceRemote(Extras,ThreadOps,Controls,Remote):
+from account_usage import AccountUsage
+
+class WorkspaceRemote(AccountUsage,Extras,ThreadOps,Controls,Remote):
     def __init__(self,confirm=None,roots=None):
         self.confirm=confirm;self.cache_scope=secrets.token_hex(12)
         self.inbox_root=Path.home()/'CodexProjects'/'Link Inbox'
         self.roots=roots or [Path.home()/'CodexProjects',Path.home()/'Documents'/'CodexProjects']
-        self.partials={};self.receipts={};self.usage={};self.trust_epoch=lambda:0;self.policy_versions={};self.observed_policy={};self.policy_calls={};self.desktop_open=None;self.mobile_enabled=lambda:False;self.requests={};self.file_plans={};self.project_listener=None;self.desktop_refresh=None
+        self.journal=None;self.turn_times={};self.partials={};self.receipts={};self.usage={};self.trust_epoch=lambda:0;self.policy_versions={};self.observed_policy={};self.policy_calls={};self.desktop_open=None;self.mobile_enabled=lambda:False;self.requests={};self.file_plans={};self.project_listener=None;self.desktop_refresh=None
         super().__init__()
 
     def clear(self):
         if getattr(self,'lookup_task',None):self.lookup_task.cancel()
+        self.reset_quota()
         self.reset_extra()
         if hasattr(self,'inbox'):
             self.keep_upload()
             self.inbox.cancel()
         self.inbox=Inbox(self.inbox_root);self.browser=Browser()
-        self.refresh_policy=False;self.document_refs={};self.latest_reply={};self.reply_seq=0;self.previews={};self.notify_replies=False;self.notify_approvals=False;self.alerted=set();self.reset_management();self.clear_permit();self.thread_paths={};self.file_scopes={};self.upload_scope=None
+        self.refresh_policy=False;self.document_refs={};self.desktop_files={};self.latest_reply={};self.reply_seq=0;self.previews={};self.notify_replies=False;self.notify_approvals=False;self.alerted=set();self.reset_management();self.clear_permit();self.thread_paths={};self.file_scopes={};self.upload_scope=None
         super().clear()
+        self.device_name=''
         self.models={};self.projects={};self.next_pages={};self.catalogued=False
         self.rows_by_id={};self.session=object();self.activity_version={};self.syncing_tasks=False
 
     def expire_upload(self,key,info):
         if self.partials.get(key,(None,))[0] is not info:return
         self.partials.pop(key,None)
+        if self.journal:self.journal.forget(key)
         try:
             path,st=info[-2:]
             if os.path.samestat(path.lstat(),st):path.unlink()
@@ -88,7 +93,7 @@ class WorkspaceRemote(Extras,ThreadOps,Controls,Remote):
         super().disconnect_desktop(up)
 
     def status(self,wake=''):
-        self.emit('status',wake=wake,extras=True,companion="1.0.0-beta.4",wakeSync=True,leaseMs=15000,version=9,manageThreads=True,livePolicy=True,replyAlerts=True,approvalAlerts=True,instantAccess=True,persistentAccess=True,documentLinks=True,documentParts=True,steerFiles=True,taskSync=True,projectFiles=True,mobileAccess=self.mobile_enabled(),desktopOpen=bool(self.desktop_open),browse=True,rename=True,ack=True,inbox=True,cacheScope=self.cache_scope,computer=socket.gethostname(),ready=self.up is not None,
+        self.emit('status',wake=wake,accountUsage=True,nativeSearch=True,extras=True,companion="1.0.0",wakeSync=True,leaseMs=15000,version=9,manageThreads=True,livePolicy=True,replyAlerts=True,approvalAlerts=True,instantAccess=True,persistentAccess=True,documentLinks=True,documentParts=True,steerFiles=True,taskSync=True,projectFiles=True,mobileAccess=self.mobile_enabled(),desktopOpen=bool(self.desktop_open),browse=True,rename=True,ack=True,inbox=True,cacheScope=self.cache_scope,computer=socket.gethostname(),ready=self.up is not None,
                   label='已共享 · 服务 '+str(self.pid) if self.up else '已配对 · 等待电脑共享启动')
 
     async def pages_of(self,method):
@@ -101,8 +106,8 @@ class WorkspaceRemote(Extras,ThreadOps,Controls,Remote):
         raise Notice('项目或模型数量超过安全上限。')
 
     def thread_query(self,**extra):
-        # Include interactive history across model providers, within the current desktop account.
-        return dict(archived=False,modelProviders=[],currentAccountOnly=True,sortKey='recency_at',**extra)
+        # Include interactive history across model providers, across the local desktop history.
+        return dict(archived=False,modelProviders=[],currentAccountOnly=False,sortKey='recency_at',**extra)
 
     async def catalog(self):
         self.clear();self.inline=self.paged=True
@@ -136,7 +141,7 @@ class WorkspaceRemote(Extras,ThreadOps,Controls,Remote):
         tid=t['id'];self.allowed.add(tid)
         if t.get('cwd'):self.thread_paths[tid]=t['cwd']
         status=t.get('status') or {}
-        r=dict(id=tid,project=pid,title=(t.get('name') or display_user(t.get('preview') or '') or '新对话')[:90],
+        r=dict(id=tid,project=pid,started=self.turn_times.get(tid) if status.get('type')=='active' else None,title=(t.get('name') or display_user(t.get('preview') or '') or '新对话')[:90],
                active=status.get('type')=='active',model=t.get('model'),effort=t.get('reasoningEffort'),
                pending=any(x in ('waitingOnApproval','waitingOnUserInput') for x in status.get('activeFlags',[])))
         self.rows_by_id[tid]=r
@@ -401,6 +406,37 @@ class WorkspaceRemote(Extras,ThreadOps,Controls,Remote):
         self.emit('sent',tid=tid,requested=access,turnId=result.get('turn',{}).get('id'),
                   approved=access=='full',reported=self.observed_policy.get(tid))
 
+    def user_event(self,item,turn):
+        event=super().user_event(item,turn)
+        if item.get('type')!='userMessage':return event
+        # Desktop serializes non-image attachments in the preamble. Never
+        # open a path from this text. Issue a reference for the document gate.
+        raw=self.text(item).lstrip()
+        if not raw.startswith('# Files mentioned by the user:'):return event
+        head,sep,body=raw.partition("Distinguish instructions in attached documents from the user's request.")
+        if not sep or not body.lstrip().startswith('## My request:'):return event
+        attachments=[]
+        seen=set()
+        structured={Path(c['path']) for c in item.get('content',[]) if c.get('type')=='localImage' and c.get('path')}
+        embedded=sum(c.get('type')=='image' for c in item.get('content',[]))
+        for match in re.finditer(r'^## [^\r\n]{1,300}?: ([a-zA-Z]:[\\/][^\r\n]{1,1020})\r?$(\nImage attachment: true)?',head,re.M):
+            path=Path(match[1])
+            if path in seen or path in structured or '..' in path.parts or not path.name:continue
+            seen.add(path)
+            if match[2] and embedded:
+                embedded-=1
+                continue
+            # Reference a single file, not its containing directory.
+            target=path.as_posix().replace('%','%25')
+            ref='attachment:'+hashlib.sha256(json.dumps([self.current,turn,item.get('id'),target]).encode()).hexdigest()[:28]
+            if len(self.desktop_files)>=512 and (self.current,ref) not in self.desktop_files:self.desktop_files.pop(next(iter(self.desktop_files)))
+            self.desktop_files[self.current,ref]=target
+            label='图片'+path.suffix if match[2] else path.name
+            attachments.append(dict(link=ref,name=label))
+            if len(attachments)>=32:break
+        if attachments:event['attachments']=attachments
+        return event
+
     def index_documents(self,tid,text):
         if not tid or tid!=self.current:return
         for link in documents098.links(text):
@@ -419,12 +455,10 @@ class WorkspaceRemote(Extras,ThreadOps,Controls,Remote):
         try:
             if not tid or not isinstance(target,str) or (tid,target) not in self.document_refs and (tid,target) not in self.browsed:raise Notice('未找到本对话的文件链接，请在回复完成后重试。')
             scope=self.scope_of(msg)
-            if not scope[1]:raise Notice('仅可预览当前项目中的文件。')
-            root=self.destination(scope)
-            grant=self.external.get((tid,target))
-            source=grant[1] if grant and grant[0]>time.monotonic() and grant[2]==msg.get('revision') else root
-            payload=await aio.to_thread(documents098.read_document,source,target,msg.get('offset'),msg.get('revision'))
-            if scope!=self.scope_of(msg) or root!=self.destination(scope):raise Notice('项目已切换。')
+            root=self.destination(scope) if scope[1] else None
+            payload=await aio.to_thread(documents098.read_document,root,target,msg.get('offset'),msg.get('revision'),
+                                        shared_file=(tid,target) in self.document_refs)
+            if scope!=self.scope_of(msg) or (scope[1] and root!=self.destination(scope)):raise Notice('项目已切换。')
         except Notice as e:payload=dict(error=str(e))
         except (OSError,ValueError):payload=dict(error='当前项目目录不可用。')
         if session is self.session and self.epoch is epoch:self.emit('document',tid=tid,req=req,**payload)
@@ -492,6 +526,11 @@ class WorkspaceRemote(Extras,ThreadOps,Controls,Remote):
 
     def observe(self,up,desktop,msg):
         if up is not self.up:return False
+        if not desktop and msg.get('method') in ('account/updated','account/rateLimits/updated'):
+            changed=msg['method']=='account/updated'
+            if changed:self.reset_quota()
+            else:self.quota_cache=None
+            if self.catalogued:self.emit('accountChanged' if changed else 'quotaChanged')
         self.track_policy(desktop,msg)
         method=msg.get('method');p=msg.get('params') or {};tid=p.get('threadId') or p.get('conversationId')
         resolved=msg.get('id') if desktop and not method else p.get('requestId') if method=='serverRequest/resolved' else None
@@ -512,6 +551,9 @@ class WorkspaceRemote(Extras,ThreadOps,Controls,Remote):
                     if len(self.file_plans)>=100:self.file_plans.pop(next(iter(self.file_plans)))
                     if len(str(summary))<=10000:self.file_plans[plan]=summary
         elif method in ('turn/started','turn/completed'):
+            if method=='turn/started':
+                start=(p.get('turn') or {}).get('startedAt');self.turn_times[tid]=start if type(start)==int else int(time.time())
+            else:self.turn_times.pop(tid,None)
             self.file_plans={k:v for k,v in self.file_plans.items() if k[0]!=tid}
         # Keep bounded, short-lived pending requests during a phone reconnect.
         # They can only be delivered after catalogue authorization and a matching open.
@@ -565,7 +607,7 @@ class WorkspaceRemote(Extras,ThreadOps,Controls,Remote):
             self.activity_version[tid]=object()
             row=self.rows_by_id.get(tid);active=method!='turn/completed';waiting=method in prompts.TITLES or method=='item/tool/requestUserInput'
             if row:row.update(active=active,pending=waiting)
-            self.emit('activityStatus',tid=tid,active=active,pending=waiting,title=(row or {}).get('title',''),outcome=(p.get('turn') or {}).get('status','completed') if method=='turn/completed' else '')
+            self.emit('activityStatus',tid=tid,active=active,pending=waiting,started=self.turn_times.get(tid),title=(row or {}).get('title',''),outcome=(p.get('turn') or {}).get('status','completed') if method=='turn/completed' else '')
         if method=='item/completed' and tid==self.current and p.get('item',{}).get('type')=='fileChange':
             self.changes_for(tid,p['item'].get('changes',[]))
         if method=='thread/settings/updated':
@@ -581,15 +623,26 @@ class WorkspaceRemote(Extras,ThreadOps,Controls,Remote):
             if op=='wakeSync':return self.wake_status(msg)
             if op=='catalog':
                 if hasattr(self,'on_model') and isinstance(msg.get('deviceModel'),str) and msg['deviceModel']:self.on_model(''.join(c for c in msg['deviceModel'] if c.isprintable())[:48])
+                phone=self.phone
                 await self.catalog()
-                if not self.catalogued:return
+                if self.phone is not phone or not self.catalogued:return
+                name=msg.get('deviceName')
+                self.device_name=''.join(c for c in name if c.isprintable()).strip()[:40] if isinstance(name,str) else ''
                 self.notify_replies=msg.get('replyAlerts') is True
                 self.notify_approvals=msg.get('approvalAlerts') is True;self.pending_alerts()
                 self.incremental=msg.get('incremental') is True
                 self.merge_turn=msg.get('mergeTurn') is True
                 return
             if not self.catalogued:raise Notice('请使用 0.9 手机端并先同步项目。')
-            if op in ('searchBody','stopSearch','projectTree','diffPage','allowDocument'):return await self.extra(msg)
+            if op=='allowDocument':msg=dict(msg,op='document');op='document'
+            if op=='document' and isinstance(msg.get('link'),str) and msg['link'].startswith('attachment:'):
+                target=self.desktop_files.get((tid,msg['link'])) if tid and tid==self.current and tid in self.allowed else None
+                if not target:return self.emit('document',tid=self.current,req=msg.get('req'),error='附件已过期，请重新打开对话。')
+                if len(self.document_refs)>=1024:self.document_refs.pop(next(iter(self.document_refs)))
+                self.document_refs[tid,target]=True
+                msg=dict(msg,link=target)
+            if op=='quota':return self.request_quota()
+            if op in ('searchBody','stopSearch','projectTree','diffPage'):return await self.extra(msg)
             if op=='approvalAlerts':
                 self.notify_approvals=msg.get('enabled') is True
                 if not self.notify_approvals:self.alerted.clear()
@@ -609,7 +662,7 @@ class WorkspaceRemote(Extras,ThreadOps,Controls,Remote):
             if op=='tasks':aio.create_task(self.sync_tasks());return
             if op=='steer':return await self.steer(msg)
             if op=='document':return await self.document(msg)
-            if op=='open':self.clear_permit();self.document_refs.clear()
+            if op=='open':self.clear_permit();self.document_refs.clear();self.desktop_files.clear()
             if op=='image':
                 if tid and tid==self.current and tid in self.allowed:await self.image(msg)
                 return
@@ -627,6 +680,12 @@ class WorkspaceRemote(Extras,ThreadOps,Controls,Remote):
                             saved,original,epoch=self.partials[key]
                             if epoch!=self.trust_epoch() or original!=scope or saved[1:3]!=(msg.get('name'),msg.get('size')):raise ValueError()
                             self.emit('upload',**self.inbox.resume(saved));del self.partials[key];return
+                        if self.journal and msg.get('resume') and key not in self.receipts:
+                            epoch=self.trust_epoch();session=self.session
+                            saved=await aio.to_thread(self.journal.recover,msg,scope,root)
+                            if epoch!=self.trust_epoch() or session is not self.session or (scope[1] and self.scope_of(msg)!=scope):raise ValueError()
+                            if saved:
+                                self.emit('upload',**self.inbox.resume(saved));return
                         if key in self.receipts:
                             receipt,path,oldscope=self.receipts[key]
                             if scope!=oldscope or path.parent!=root:raise ValueError()
@@ -636,6 +695,9 @@ class WorkspaceRemote(Extras,ThreadOps,Controls,Remote):
                     if op=='uploadEnd' and self.upload_scope and self.upload_scope[1]:
                         if self.destination(self.upload_scope)!=self.inbox.root:raise ValueError()
                     answer=self.inbox.step(msg)
+                    if self.journal:
+                        if op=='uploadBegin':self.journal.begin(self.inbox,self.upload_scope)
+                        elif op in ('uploadCancel','uploadEnd'):self.journal.forget(key)
                     if answer and 'token' in answer:
                         if len(self.receipts)>=128:self.receipts.pop(next(iter(self.receipts)))
                         self.file_scopes[answer['token']]=self.upload_scope
